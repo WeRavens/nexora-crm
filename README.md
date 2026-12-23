@@ -23,6 +23,18 @@ Growing B2B sales teams often juggle spreadsheets, disconnected contact lists, a
 - **Reports & Analytics:** Date range filters, revenue by month, win rate, average deal value, average sales cycle duration, lead source performance, rep leaderboard, KPI methodology documentation, and formula-safe RFC 4180 CSV exports.
 - **Global UX:** Light/dark theme toggle, `Ctrl+K` global search, notification center, responsive mobile drawer, loading skeletons, empty states, and confirmation dialogs.
 
+## Screenshots
+
+| Executive Overview (Light) | Sales Pipeline Kanban |
+|---|---|
+| ![Dashboard](public/screenshots/dashboard.png) | ![Pipeline](public/screenshots/pipeline.png) |
+
+| Reports & Analytics | Executive Overview (Dark) |
+|---|---|
+| ![Analytics](public/screenshots/analytics.png) | ![Dark Mode](public/screenshots/dark-mode.png) |
+
+![Mobile Dashboard](public/screenshots/mobile-dashboard.png)
+
 ## Tech Stack
 
 | Layer | Technology |

@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /leads
+Disallow: /contacts
+Disallow: /companies
+Disallow: /deals
+Disallow: /pipeline
+Disallow: /activities
+Disallow: /analytics
+Disallow: /team
+Disallow: /settings

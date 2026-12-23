@@ -20,19 +20,22 @@ interface Contact {
   notes: string | null;
   companyId: string | null;
   companyName: string | null;
+  ownerId: string | null;
   ownerName: string | null;
 }
 
-const emptyForm = { firstName: "", lastName: "", email: "", phone: "", jobTitle: "", source: "website", companyId: "", notes: "" };
+const emptyForm = { firstName: "", lastName: "", email: "", phone: "", jobTitle: "", source: "website", companyId: "", ownerId: "", notes: "" };
 
 export default function ContactsPage() {
   const { toast } = useToast();
   const [items, setItems] = useState<Contact[]>([]);
   const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
+  const [members, setMembers] = useState<Array<{ userId: string; fullName: string }>>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [companyFilter, setCompanyFilter] = useState("");
+  const [ownerFilter, setOwnerFilter] = useState("");
   const [sort, setSort] = useState("createdAt");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
   const [loading, setLoading] = useState(true);
@@ -51,6 +54,7 @@ export default function ContactsPage() {
       const qs = new URLSearchParams({ page: String(page), pageSize: "15", sort, dir });
       if (q.trim()) qs.set("q", q.trim());
       if (companyFilter) qs.set("companyId", companyFilter);
+      if (ownerFilter) qs.set("ownerId", ownerFilter);
       const res = await apiFetch<{ items: Contact[]; total: number }>(`/api/contacts?${qs}`);
       setItems(res.items);
       setTotal(res.total);
@@ -59,11 +63,14 @@ export default function ContactsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, q, companyFilter, sort, dir, toast]);
+  }, [page, q, companyFilter, ownerFilter, sort, dir, toast]);
 
   useEffect(() => {
     apiFetch<{ items: Array<{ id: string; name: string }> }>("/api/companies?pageSize=100")
       .then((r) => setCompanies(r.items))
+      .catch(() => {});
+    apiFetch<Array<{ userId: string; fullName: string }>>("/api/organizations/members")
+      .then(setMembers)
       .catch(() => {});
   }, []);
 
@@ -89,6 +96,7 @@ export default function ContactsPage() {
       jobTitle: c.jobTitle ?? "",
       source: c.source ?? "",
       companyId: c.companyId ?? "",
+      ownerId: c.ownerId ?? "",
       notes: c.notes ?? "",
     });
     setFields({});
@@ -100,7 +108,7 @@ export default function ContactsPage() {
     setSaving(true);
     setFields({});
     try {
-      const payload = { ...form, companyId: form.companyId || null, email: form.email || null };
+      const payload = { ...form, companyId: form.companyId || null, ownerId: form.ownerId || null, email: form.email || null };
       if (editing) {
         await apiFetch(`/api/contacts/${editing.id}`, { method: "PATCH", body: JSON.stringify(payload) });
         toast("Contact updated", "success");
@@ -216,6 +224,20 @@ export default function ContactsPage() {
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
         </Select>
+        <Select
+          value={ownerFilter}
+          onChange={(e) => {
+            setPage(1);
+            setOwnerFilter(e.target.value);
+          }}
+          className="w-44"
+          aria-label="Filter by owner"
+        >
+          <option value="">All owners</option>
+          {members.map((m) => (
+            <option key={m.userId} value={m.userId}>{m.fullName}</option>
+          ))}
+        </Select>
       </div>
 
       <DataTable
@@ -284,6 +306,15 @@ export default function ContactsPage() {
                 ))}
               </Select>
             </div>
+          </div>
+          <div>
+            <Label htmlFor="ct-owner">Owner</Label>
+            <Select id="ct-owner" value={form.ownerId} onChange={(e) => setForm({ ...form, ownerId: e.target.value })}>
+              <option value="">Default (me)</option>
+              {members.map((m) => (
+                <option key={m.userId} value={m.userId}>{m.fullName}</option>
+              ))}
+            </Select>
           </div>
           <div>
             <Label htmlFor="ct-notes">Notes</Label>

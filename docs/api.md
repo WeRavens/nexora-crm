@@ -9,10 +9,11 @@ All endpoints return a consistent JSON envelope:
 - `POST /api/auth/login` — Rate-limited login (PBKDF2)
 - `POST /api/auth/logout` — Revoke session & clear cookie
 - `GET /api/auth/me` — Current identity, active org, role, memberships, unread count
-- `POST /api/auth/forgot-password` — Generate hashed one-time reset link (honestly reports no SMTP)
+- `POST /api/auth/forgot-password` — Sends reset link via Cloudflare Email Sending; always returns uniform message without leaking `resetUrl`
 - `POST /api/auth/reset-password` — Reset password & revoke all sessions
 - `POST /api/organizations` — Create org + owner membership + default pipeline/stages (idempotent)
 - `POST /api/organizations/switch` — Switch active org after membership verification
+- `GET /api/organizations/members` — Lightweight `{ userId, fullName, role }` list for owner/assignee dropdowns
 - `GET/PATCH/DELETE /api/organizations/current` — Manage current org (Owner-only delete)
 - `GET /api/invitations/[token]` — Inspect invite validity
 - `POST /api/invitations/[token]/accept` — Accept invite (email must match)

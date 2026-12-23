@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Circle, Plus, Search, Trash2, CheckSquare } from "lucide-react";
+import { CheckCircle2, Circle, Pencil, Plus, Search, Trash2, CheckSquare } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api/client";
-import { ACTIVITY_PRIORITIES, ACTIVITY_TYPES } from "@/types";
+import { ACTIVITY_PRIORITIES, ACTIVITY_STATUSES, ACTIVITY_TYPES } from "@/types";
 import { cn } from "@/lib/utils";
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Label, Modal, PageHeader, Pagination, Select, Skeleton, Textarea, statusTone } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
@@ -16,9 +16,15 @@ interface Activity {
   dueAt: string | null;
   status: string;
   priority: string;
+  contactId: string | null;
   contactName: string | null;
+  companyId: string | null;
   companyName: string | null;
+  leadId: string | null;
+  leadTitle: string | null;
+  dealId: string | null;
   dealTitle: string | null;
+  assignedTo: string | null;
   assigneeName: string | null;
 }
 
@@ -29,6 +35,28 @@ const TABS = [
   { key: "mine", label: "My Activities" },
   { key: "completed", label: "Completed" },
 ];
+
+const emptyForm = {
+  type: "task",
+  subject: "",
+  description: "",
+  dueAt: "",
+  priority: "medium",
+  status: "open",
+  assignedTo: "",
+  companyId: "",
+  contactId: "",
+  leadId: "",
+  dealId: "",
+};
+
+function toLocalInput(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export default function ActivitiesPage() {
   const { toast } = useToast();
@@ -41,8 +69,15 @@ export default function ActivitiesPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
+  const [members, setMembers] = useState<Array<{ userId: string; fullName: string }>>([]);
+  const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
+  const [contacts, setContacts] = useState<Array<{ id: string; firstName: string; lastName: string }>>([]);
+  const [leads, setLeads] = useState<Array<{ id: string; title: string }>>([]);
+  const [deals, setDeals] = useState<Array<{ id: string; title: string }>>([]);
+
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState({ type: "task", subject: "", description: "", dueAt: "", priority: "medium", status: "open" });
+  const [editing, setEditing] = useState<Activity | null>(null);
+  const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [delTarget, setDelTarget] = useState<Activity | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -65,9 +100,51 @@ export default function ActivitiesPage() {
   }, [tab, typeFilter, priorityFilter, q, page, toast]);
 
   useEffect(() => {
+    Promise.all([
+      apiFetch<Array<{ userId: string; fullName: string }>>("/api/organizations/members"),
+      apiFetch<{ items: Array<{ id: string; name: string }> }>("/api/companies?pageSize=100"),
+      apiFetch<{ items: Array<{ id: string; firstName: string; lastName: string }> }>("/api/contacts?pageSize=100"),
+      apiFetch<{ items: Array<{ id: string; title: string }> }>("/api/leads?pageSize=100"),
+      apiFetch<{ items: Array<{ id: string; title: string }> }>("/api/deals?pageSize=100"),
+    ])
+      .then(([m, co, ct, ld, dl]) => {
+        setMembers(m);
+        setCompanies(co.items);
+        setContacts(ct.items);
+        setLeads(ld.items);
+        setDeals(dl.items);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const t = setTimeout(load, 150);
     return () => clearTimeout(t);
   }, [load]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm(emptyForm);
+    setModalOpen(true);
+  };
+
+  const openEdit = (a: Activity) => {
+    setEditing(a);
+    setForm({
+      type: a.type,
+      subject: a.subject,
+      description: a.description ?? "",
+      dueAt: toLocalInput(a.dueAt),
+      priority: a.priority,
+      status: a.status,
+      assignedTo: a.assignedTo ?? "",
+      companyId: a.companyId ?? "",
+      contactId: a.contactId ?? "",
+      leadId: a.leadId ?? "",
+      dealId: a.dealId ?? "",
+    });
+    setModalOpen(true);
+  };
 
   const toggleComplete = async (a: Activity) => {
     const nextStatus = a.status === "completed" ? "open" : "completed";
@@ -80,18 +157,32 @@ export default function ActivitiesPage() {
     }
   };
 
-  const create = async (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const dueIso = form.dueAt ? new Date(form.dueAt).toISOString() : null;
-      await apiFetch("/api/activities", { method: "POST", body: JSON.stringify({ ...form, dueAt: dueIso }) });
-      toast("Activity created", "success");
+      const payload = {
+        ...form,
+        dueAt: form.dueAt ? new Date(form.dueAt).toISOString() : null,
+        assignedTo: form.assignedTo || null,
+        companyId: form.companyId || null,
+        contactId: form.contactId || null,
+        leadId: form.leadId || null,
+        dealId: form.dealId || null,
+      };
+      if (editing) {
+        await apiFetch(`/api/activities/${editing.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+        toast("Activity updated", "success");
+      } else {
+        await apiFetch("/api/activities", { method: "POST", body: JSON.stringify(payload) });
+        toast("Activity created", "success");
+      }
       setModalOpen(false);
-      setForm({ type: "task", subject: "", description: "", dueAt: "", priority: "medium", status: "open" });
+      setForm(emptyForm);
+      setEditing(null);
       load();
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Failed to create activity", "error");
+      toast(err instanceof ApiError ? err.message : "Failed to save activity", "error");
     } finally {
       setSaving(false);
     }
@@ -116,8 +207,8 @@ export default function ActivitiesPage() {
     <div className="space-y-4">
       <PageHeader
         title="Activities & Tasks"
-        description="Track calls, meetings, emails, notes, and follow-up tasks."
-        actions={<Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" />New activity</Button>}
+        description="Track calls, meetings, emails, notes, and follow-up tasks linked to CRM records."
+        actions={<Button onClick={openCreate}><Plus className="h-4 w-4" />New activity</Button>}
       />
 
       <div className="flex flex-wrap gap-1 border-b border-[var(--border)]">
@@ -160,7 +251,7 @@ export default function ActivitiesPage() {
           icon={<CheckSquare className="h-5 w-5" />}
           title="No activities here"
           description="Log a call, email, meeting, or create a new task."
-          action={<Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" />New activity</Button>}
+          action={<Button onClick={openCreate}><Plus className="h-4 w-4" />New activity</Button>}
         />
       ) : (
         <Card className="overflow-hidden">
@@ -189,19 +280,23 @@ export default function ActivitiesPage() {
                       <p className="text-[11px] text-[var(--muted-fg)] mt-0.5 flex flex-wrap items-center gap-x-2">
                         <span className="capitalize">{a.type}</span>
                         {a.dealTitle && <span>· {a.dealTitle}</span>}
+                        {a.leadTitle && <span>· {a.leadTitle}</span>}
                         {a.companyName && <span>· {a.companyName}</span>}
                         {a.contactName && <span>· {a.contactName}</span>}
                         {a.assigneeName && <span>· {a.assigneeName}</span>}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <Badge tone={statusTone(a.priority)}>{a.priority}</Badge>
                     {a.dueAt && (
                       <span className={cn("text-[11px] tabular-nums", isOverdue ? "text-[var(--danger)] font-semibold" : "text-[var(--muted-fg)]")}>
                         {new Date(a.dueAt).toLocaleDateString()}
                       </span>
                     )}
+                    <Button variant="ghost" size="icon" aria-label={`Edit ${a.subject}`} onClick={() => openEdit(a)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
                     <Button variant="ghost" size="icon" aria-label={`Delete ${a.subject}`} onClick={() => setDelTarget(a)}>
                       <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
                     </Button>
@@ -214,13 +309,13 @@ export default function ActivitiesPage() {
         </Card>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="New activity">
-        <form onSubmit={create} className="space-y-3">
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? "Edit activity" : "New activity"}>
+        <form onSubmit={save} className="space-y-3">
           <div>
             <Label htmlFor="ac-subj">Subject *</Label>
             <Input id="ac-subj" required value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder="Follow up on proposal..." />
           </div>
-          <div className="grid sm:grid-cols-2 gap-3">
+          <div className="grid sm:grid-cols-3 gap-3">
             <div>
               <Label htmlFor="ac-type">Type</Label>
               <Select id="ac-type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
@@ -233,10 +328,57 @@ export default function ActivitiesPage() {
                 {ACTIVITY_PRIORITIES.map((p) => <option key={p} value={p} className="capitalize">{p}</option>)}
               </Select>
             </div>
+            <div>
+              <Label htmlFor="ac-status">Status</Label>
+              <Select id="ac-status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                {ACTIVITY_STATUSES.map((s) => <option key={s} value={s} className="capitalize">{s}</option>)}
+              </Select>
+            </div>
           </div>
-          <div>
-            <Label htmlFor="ac-due">Due date & time</Label>
-            <Input id="ac-due" type="datetime-local" value={form.dueAt} onChange={(e) => setForm({ ...form, dueAt: e.target.value })} />
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="ac-due">Due date &amp; time</Label>
+              <Input id="ac-due" type="datetime-local" value={form.dueAt} onChange={(e) => setForm({ ...form, dueAt: e.target.value })} />
+            </div>
+            <div>
+              <Label htmlFor="ac-assignee">Assigned to</Label>
+              <Select id="ac-assignee" value={form.assignedTo} onChange={(e) => setForm({ ...form, assignedTo: e.target.value })}>
+                <option value="">Default (me)</option>
+                {members.map((m) => <option key={m.userId} value={m.userId}>{m.fullName}</option>)}
+              </Select>
+            </div>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="ac-company">Company</Label>
+              <Select id="ac-company" value={form.companyId} onChange={(e) => setForm({ ...form, companyId: e.target.value })}>
+                <option value="">None</option>
+                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="ac-contact">Contact</Label>
+              <Select id="ac-contact" value={form.contactId} onChange={(e) => setForm({ ...form, contactId: e.target.value })}>
+                <option value="">None</option>
+                {contacts.map((c) => <option key={c.id} value={c.id}>{c.firstName} {c.lastName}</option>)}
+              </Select>
+            </div>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="ac-lead">Lead</Label>
+              <Select id="ac-lead" value={form.leadId} onChange={(e) => setForm({ ...form, leadId: e.target.value })}>
+                <option value="">None</option>
+                {leads.map((l) => <option key={l.id} value={l.id}>{l.title}</option>)}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="ac-deal">Deal</Label>
+              <Select id="ac-deal" value={form.dealId} onChange={(e) => setForm({ ...form, dealId: e.target.value })}>
+                <option value="">None</option>
+                {deals.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+              </Select>
+            </div>
           </div>
           <div>
             <Label htmlFor="ac-desc">Description</Label>
@@ -244,7 +386,7 @@ export default function ActivitiesPage() {
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Create activity</Button>
+            <Button type="submit" loading={saving}>{editing ? "Save changes" : "Create activity"}</Button>
           </div>
         </form>
       </Modal>

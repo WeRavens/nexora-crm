@@ -32,6 +32,14 @@ export async function createSession(db: D1Database, userId: string, organization
     .prepare("INSERT INTO sessions (id, user_id, token_hash, active_organization_id, expires_at) VALUES (?,?,?,?,?)")
     .bind(newId(), userId, await sha256Hex(token), organizationId, expiresAt.toISOString())
     .run();
+  // Opportunistic cleanup of expired sessions & reset tokens so tables stay bounded without a separate job.
+  if (Math.random() < 0.05) {
+    const now = new Date().toISOString();
+    await db.batch([
+      db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
+      db.prepare("DELETE FROM password_reset_tokens WHERE expires_at < ? OR used_at IS NOT NULL").bind(now),
+    ]);
+  }
   return { token, expiresAt };
 }
 

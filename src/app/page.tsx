@@ -114,8 +114,10 @@ export default async function Home() {
         </div>
       </main>
 
-      <footer className="border-t border-[var(--border)] py-5 text-center text-xs text-[var(--muted-fg)]">
-        NEXORA CRM · Built by WeRavens · Cloudflare Workers & D1
+      <footer className="border-t border-[var(--border)] py-5 text-center text-xs text-[var(--muted-fg)] flex flex-wrap items-center justify-center gap-4">
+        <span>NEXORA CRM · Built by WeRavens · Cloudflare Workers &amp; D1</span>
+        <Link href="/privacy" className="hover:text-[var(--fg)] hover:underline">Privacy Policy</Link>
+        <Link href="/terms" className="hover:text-[var(--fg)] hover:underline">Terms of Service</Link>
       </footer>
     </div>
   );

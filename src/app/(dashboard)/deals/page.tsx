@@ -25,6 +25,7 @@ interface Deal {
   companyId: string | null;
   companyName: string | null;
   contactId: string | null;
+  ownerId: string | null;
   ownerName: string | null;
 }
 
@@ -40,17 +41,19 @@ export default function DealsPage() {
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
   const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
   const [contacts, setContacts] = useState<Array<{ id: string; firstName: string; lastName: string }>>([]);
+  const [members, setMembers] = useState<Array<{ userId: string; fullName: string }>>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [ownerFilter, setOwnerFilter] = useState("");
   const [sort, setSort] = useState("createdAt");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
   const [loading, setLoading] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Deal | null>(null);
-  const [form, setForm] = useState({ title: "", description: "", amount: "0", currency: "USD", pipelineId: "", stageId: "", companyId: "", contactId: "", expectedCloseDate: "" });
+  const [form, setForm] = useState({ title: "", description: "", amount: "0", currency: "USD", pipelineId: "", stageId: "", companyId: "", contactId: "", ownerId: "", expectedCloseDate: "" });
   const [fields, setFields] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [delTarget, setDelTarget] = useState<Deal | null>(null);
@@ -62,6 +65,7 @@ export default function DealsPage() {
       const qs = new URLSearchParams({ page: String(page), pageSize: "15", sort, dir });
       if (q.trim()) qs.set("q", q.trim());
       if (statusFilter) qs.set("status", statusFilter);
+      if (ownerFilter) qs.set("ownerId", ownerFilter);
       const res = await apiFetch<{ items: Deal[]; total: number }>(`/api/deals?${qs}`);
       setItems(res.items);
       setTotal(res.total);
@@ -70,18 +74,20 @@ export default function DealsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, q, statusFilter, sort, dir, toast]);
+  }, [page, q, statusFilter, ownerFilter, sort, dir, toast]);
 
   useEffect(() => {
     Promise.all([
       apiFetch<Pipeline[]>("/api/pipelines"),
       apiFetch<{ items: Array<{ id: string; name: string }> }>("/api/companies?pageSize=100"),
       apiFetch<{ items: Array<{ id: string; firstName: string; lastName: string }> }>("/api/contacts?pageSize=100"),
+      apiFetch<Array<{ userId: string; fullName: string }>>("/api/organizations/members"),
     ])
-      .then(([p, co, ct]) => {
+      .then(([p, co, ct, m]) => {
         setPipelines(p);
         setCompanies(co.items);
         setContacts(ct.items);
+        setMembers(m);
       })
       .catch(() => {});
   }, []);
@@ -105,6 +111,7 @@ export default function DealsPage() {
       stageId: p?.stages[0]?.id ?? "",
       companyId: "",
       contactId: "",
+      ownerId: "",
       expectedCloseDate: "",
     });
     setFields({});
@@ -122,6 +129,7 @@ export default function DealsPage() {
       stageId: d.stageId,
       companyId: d.companyId ?? "",
       contactId: d.contactId ?? "",
+      ownerId: d.ownerId ?? "",
       expectedCloseDate: d.expectedCloseDate ?? "",
     });
     setFields({});
@@ -137,6 +145,7 @@ export default function DealsPage() {
         ...form,
         companyId: form.companyId || null,
         contactId: form.contactId || null,
+        ownerId: form.ownerId || null,
         expectedCloseDate: form.expectedCloseDate || null,
       };
       if (editing) {
@@ -238,6 +247,10 @@ export default function DealsPage() {
           <option value="won">Won</option>
           <option value="lost">Lost</option>
         </Select>
+        <Select value={ownerFilter} onChange={(e) => { setPage(1); setOwnerFilter(e.target.value); }} className="w-44" aria-label="Filter by owner">
+          <option value="">All owners</option>
+          {members.map((m) => <option key={m.userId} value={m.userId}>{m.fullName}</option>)}
+        </Select>
       </div>
 
       <DataTable
@@ -319,6 +332,13 @@ export default function DealsPage() {
                 {contacts.map((c) => <option key={c.id} value={c.id}>{c.firstName} {c.lastName}</option>)}
               </Select>
             </div>
+          </div>
+          <div>
+            <Label htmlFor="dl-owner">Owner</Label>
+            <Select id="dl-owner" value={form.ownerId} onChange={(e) => setForm({ ...form, ownerId: e.target.value })}>
+              <option value="">Default (me)</option>
+              {members.map((m) => <option key={m.userId} value={m.userId}>{m.fullName}</option>)}
+            </Select>
           </div>
           <div>
             <Label htmlFor="dl-desc">Description</Label>

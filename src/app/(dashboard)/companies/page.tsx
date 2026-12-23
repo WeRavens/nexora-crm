@@ -33,6 +33,8 @@ export default function CompaniesPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
+  const [industryFilter, setIndustryFilter] = useState("");
+  const [countryFilter, setCountryFilter] = useState("");
   const [sort, setSort] = useState("name");
   const [dir, setDir] = useState<"asc" | "desc">("asc");
   const [loading, setLoading] = useState(true);
@@ -50,6 +52,8 @@ export default function CompaniesPage() {
     try {
       const qs = new URLSearchParams({ page: String(page), pageSize: "15", sort, dir });
       if (q.trim()) qs.set("q", q.trim());
+      if (industryFilter.trim()) qs.set("industry", industryFilter.trim());
+      if (countryFilter.trim()) qs.set("country", countryFilter.trim());
       const res = await apiFetch<{ items: Company[]; total: number }>(`/api/companies?${qs}`);
       setItems(res.items);
       setTotal(res.total);
@@ -58,7 +62,7 @@ export default function CompaniesPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, q, sort, dir, toast]);
+  }, [page, q, industryFilter, countryFilter, sort, dir, toast]);
 
   useEffect(() => {
     const t = setTimeout(load, 150);
@@ -191,6 +195,40 @@ export default function CompaniesPage() {
             className="pl-8"
           />
         </div>
+        <Input
+          placeholder="Industry..."
+          aria-label="Filter by industry"
+          value={industryFilter}
+          onChange={(e) => {
+            setPage(1);
+            setIndustryFilter(e.target.value);
+          }}
+          className="w-40"
+        />
+        <Input
+          placeholder="Country..."
+          aria-label="Filter by country"
+          value={countryFilter}
+          onChange={(e) => {
+            setPage(1);
+            setCountryFilter(e.target.value);
+          }}
+          className="w-36"
+        />
+        {(q || industryFilter || countryFilter) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setPage(1);
+              setQ("");
+              setIndustryFilter("");
+              setCountryFilter("");
+            }}
+          >
+            Clear
+          </Button>
+        )}
       </div>
 
       <DataTable

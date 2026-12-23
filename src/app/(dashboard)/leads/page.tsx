@@ -22,6 +22,7 @@ interface Lead {
   score: number;
   estimatedValueCents: number;
   currency: string;
+  ownerId: string | null;
   ownerName: string | null;
   convertedDealId: string | null;
 }
@@ -36,16 +37,19 @@ const emptyForm = {
   score: 50,
   estimatedValue: "0",
   currency: "USD",
+  ownerId: "",
 };
 
 export default function LeadsPage() {
   const { toast } = useToast();
   const [items, setItems] = useState<Lead[]>([]);
+  const [members, setMembers] = useState<Array<{ userId: string; fullName: string }>>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
+  const [ownerFilter, setOwnerFilter] = useState("");
   const [sort, setSort] = useState("createdAt");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
   const [loading, setLoading] = useState(true);
@@ -71,6 +75,7 @@ export default function LeadsPage() {
       if (q.trim()) qs.set("q", q.trim());
       if (statusFilter) qs.set("status", statusFilter);
       if (sourceFilter) qs.set("source", sourceFilter);
+      if (ownerFilter) qs.set("ownerId", ownerFilter);
       const res = await apiFetch<{ items: Lead[]; total: number }>(`/api/leads?${qs}`);
       setItems(res.items);
       setTotal(res.total);
@@ -79,7 +84,13 @@ export default function LeadsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, q, statusFilter, sourceFilter, sort, dir, toast]);
+  }, [page, q, statusFilter, sourceFilter, ownerFilter, sort, dir, toast]);
+
+  useEffect(() => {
+    apiFetch<Array<{ userId: string; fullName: string }>>("/api/organizations/members")
+      .then(setMembers)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(load, 150);
@@ -105,6 +116,7 @@ export default function LeadsPage() {
       score: l.score,
       estimatedValue: centsToInput(l.estimatedValueCents),
       currency: l.currency,
+      ownerId: l.ownerId ?? "",
     });
     setFields({});
     setModalOpen(true);
@@ -115,7 +127,7 @@ export default function LeadsPage() {
     setSaving(true);
     setFields({});
     try {
-      const payload = { ...form, contactEmail: form.contactEmail || null, score: Number(form.score) };
+      const payload = { ...form, contactEmail: form.contactEmail || null, ownerId: form.ownerId || null, score: Number(form.score) };
       if (editing) {
         await apiFetch(`/api/leads/${editing.id}`, { method: "PATCH", body: JSON.stringify(payload) });
         toast("Lead updated", "success");
@@ -250,6 +262,10 @@ export default function LeadsPage() {
             <option key={s} value={s}>{SOURCE_LABELS[s]}</option>
           ))}
         </Select>
+        <Select value={ownerFilter} onChange={(e) => { setPage(1); setOwnerFilter(e.target.value); }} className="w-44" aria-label="Filter by owner">
+          <option value="">All owners</option>
+          {members.map((m) => <option key={m.userId} value={m.userId}>{m.fullName}</option>)}
+        </Select>
       </div>
 
       <DataTable
@@ -322,6 +338,13 @@ export default function LeadsPage() {
               <Input id="ld-val" value={form.estimatedValue} onChange={(e) => setForm({ ...form, estimatedValue: e.target.value })} />
               <FieldError message={fields.estimatedValue} />
             </div>
+          </div>
+          <div>
+            <Label htmlFor="ld-owner">Owner</Label>
+            <Select id="ld-owner" value={form.ownerId} onChange={(e) => setForm({ ...form, ownerId: e.target.value })}>
+              <option value="">Default (me)</option>
+              {members.map((m) => <option key={m.userId} value={m.userId}>{m.fullName}</option>)}
+            </Select>
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancel</Button>

@@ -2,19 +2,21 @@ import { publicRoute, readJson } from "@/lib/api/route";
 import { forgotSchema } from "@/lib/validations";
 import { requestPasswordReset } from "@/features/auth/service";
 import { clientIp, rateLimit } from "@/lib/security/guards";
+import { sendPasswordResetEmail } from "@/lib/email/mailer";
 
 export const POST = publicRoute(async ({ req, db }) => {
   await rateLimit(db, `forgot:${clientIp(req)}`, 10, 300);
   const input = forgotSchema.parse(await readJson(req));
   const result = await requestPasswordReset(db, input.email);
-  // Honest UX: no SMTP provider is configured, so we disclose that no email was sent
-  // and provide a copyable reset link when the account exists in local/demo mode.
-  const origin = new URL(req.url).origin;
+
+  if (result) {
+    const origin = new URL(req.url).origin;
+    const resetUrl = `${origin}/reset-password?token=${encodeURIComponent(result.token)}`;
+    await sendPasswordResetEmail(input.email, resetUrl);
+  }
+
+  // Always return a uniform response and NEVER expose the reset token or URL to the client.
   return {
-    emailSent: false,
-    message: result
-      ? "Email delivery is not configured in this environment. Use the one-time reset link below (expires in 1 hour)."
-      : "If an account exists for that email, a reset link would be issued. (Email delivery is not configured.)",
-    resetUrl: result ? `${origin}/reset-password?token=${encodeURIComponent(result.token)}` : null,
+    message: "If an account exists for that email, a password reset link has been sent. Please check your inbox.",
   };
 });

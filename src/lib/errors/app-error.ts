@@ -47,9 +47,18 @@ export function zodFields(err: ZodError): Record<string, string> {
   return fields;
 }
 
+const BASE_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Cache-Control": "no-store",
+};
+
 /** Shared response envelope: { ok: true, data } | { ok: false, error: { code, message, fields? } } */
 export function ok<T>(data: T, status = 200, headers?: HeadersInit): Response {
-  return Response.json({ ok: true, data }, { status, headers });
+  const merged = new Headers(BASE_HEADERS);
+  if (headers) new Headers(headers).forEach((v, k) => merged.set(k, v));
+  return Response.json({ ok: true, data }, { status, headers: merged });
 }
 
 export function errorResponse(err: unknown): Response {
@@ -57,19 +66,19 @@ export function errorResponse(err: unknown): Response {
     const fields = zodFields(err);
     return Response.json(
       { ok: false, error: { code: "BAD_REQUEST", message: "Please correct the highlighted fields.", fields } },
-      { status: 400 },
+      { status: 400, headers: BASE_HEADERS },
     );
   }
   if (err instanceof AppError) {
     return Response.json(
       { ok: false, error: { code: err.code, message: err.message, fields: err.fields } },
-      { status: err.status },
+      { status: err.status, headers: BASE_HEADERS },
     );
   }
   // Never leak internals (SQL, stack traces, secrets) to the client.
   console.error(JSON.stringify({ level: "error", message: err instanceof Error ? err.message : String(err) }));
   return Response.json(
     { ok: false, error: { code: "INTERNAL", message: "Something went wrong. Please try again." } },
-    { status: 500 },
+    { status: 500, headers: BASE_HEADERS },
   );
 }

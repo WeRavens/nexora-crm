@@ -45,6 +45,8 @@ export default function PipelinePage() {
   const [pipelineId, setPipelineId] = useState("");
   const [q, setQ] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
+  const [closeFrom, setCloseFrom] = useState("");
+  const [closeTo, setCloseTo] = useState("");
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropStageId, setDropStageId] = useState<string | null>(null);
 
@@ -59,6 +61,8 @@ export default function PipelinePage() {
       if (pipelineId) qs.set("pipelineId", pipelineId);
       if (q.trim()) qs.set("q", q.trim());
       if (ownerFilter) qs.set("ownerId", ownerFilter);
+      if (closeFrom) qs.set("closeFrom", closeFrom);
+      if (closeTo) qs.set("closeTo", closeTo);
       const data = await apiFetch<BoardData>(`/api/deals?${qs}`);
       setBoard(data);
     } catch (e: any) {
@@ -66,7 +70,7 @@ export default function PipelinePage() {
     } finally {
       setLoading(false);
     }
-  }, [pipelineId, q, ownerFilter, toast]);
+  }, [pipelineId, q, ownerFilter, closeFrom, closeTo, toast]);
 
   useEffect(() => {
     const t = setTimeout(load, 150);
@@ -189,6 +193,13 @@ export default function PipelinePage() {
           <option value="">All owners</option>
           {owners.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </Select>
+        <Input type="date" value={closeFrom} onChange={(e) => setCloseFrom(e.target.value)} className="w-40" aria-label="Expected close from" title="Expected close from" />
+        <Input type="date" value={closeTo} onChange={(e) => setCloseTo(e.target.value)} className="w-40" aria-label="Expected close to" title="Expected close to" />
+        {(q || ownerFilter || closeFrom || closeTo) && (
+          <Button variant="ghost" size="sm" onClick={() => { setQ(""); setOwnerFilter(""); setCloseFrom(""); setCloseTo(""); }}>
+            Clear
+          </Button>
+        )}
       </div>
 
       {/* Kanban Board */}

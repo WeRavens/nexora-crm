@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { Pencil, Plus } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
 import { ROLE_LABELS, type Role } from "@/types";
-import { Badge, Button, Card, Input, Label, PageHeader, Skeleton } from "@/components/ui";
+import { Badge, Button, Card, Input, Label, Modal, PageHeader, Skeleton } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 
 export default function SettingsPage() {
@@ -15,6 +16,9 @@ export default function SettingsPage() {
   const [orgForm, setOrgForm] = useState({ name: "", industry: "", website: "" });
   const [confirmDeleteName, setConfirmDeleteName] = useState("");
   const [pipelines, setPipelines] = useState<any[]>([]);
+  const [newPipeOpen, setNewPipeOpen] = useState(false);
+  const [newPipeName, setNewPipeName] = useState("");
+  const [editStage, setEditStage] = useState<{ pipelineId: string; id: string; name: string; probability: number } | null>(null);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -82,6 +86,42 @@ export default function SettingsPage() {
       window.location.href = "/onboarding";
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Could not delete organization", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createPipeline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPipeName.trim()) return;
+    setSaving(true);
+    try {
+      await apiFetch("/api/pipelines", { method: "POST", body: JSON.stringify({ name: newPipeName.trim() }) });
+      setNewPipeOpen(false);
+      setNewPipeName("");
+      setPipelines(await apiFetch("/api/pipelines"));
+      toast("Pipeline created", "success");
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Failed to create pipeline", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveStage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editStage) return;
+    setSaving(true);
+    try {
+      await apiFetch(`/api/pipelines/${editStage.pipelineId}/stages/${editStage.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: editStage.name.trim(), probability: Number(editStage.probability) }),
+      });
+      setEditStage(null);
+      setPipelines(await apiFetch("/api/pipelines"));
+      toast("Stage updated", "success");
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Failed to update stage", "error");
     } finally {
       setSaving(false);
     }
@@ -175,6 +215,11 @@ export default function SettingsPage() {
 
       {tab === "pipelines" && isAdmin && (
         <div className="space-y-3 max-w-2xl">
+          <div className="flex justify-end">
+            <Button size="sm" onClick={() => setNewPipeOpen(true)}>
+              <Plus className="h-3.5 w-3.5" /> New pipeline
+            </Button>
+          </div>
           {pipelines.map((p) => (
             <Card key={p.id} className="p-5 space-y-3">
               <div className="flex items-center justify-between">
@@ -183,17 +228,65 @@ export default function SettingsPage() {
               </div>
               <div className="divide-y divide-[var(--border)]">
                 {p.stages.map((s: any) => (
-                  <div key={s.id} className="py-2 flex items-center justify-between text-xs">
+                  <div key={s.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium">{s.name}</span>
                     <div className="flex items-center gap-2">
                       <Badge>{s.stageType}</Badge>
-                      <span className="tabular-nums text-[var(--muted-fg)]">{s.probability}% probability</span>
+                      <span className="tabular-nums text-[var(--muted-fg)]">{s.probability}%</span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Edit stage ${s.name}`}
+                        onClick={() => setEditStage({ pipelineId: p.id, id: s.id, name: s.name, probability: s.probability })}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
                   </div>
                 ))}
               </div>
             </Card>
           ))}
+
+          <Modal open={newPipeOpen} onClose={() => setNewPipeOpen(false)} title="Create pipeline" description="Adds a new sales pipeline with the default 6 stages.">
+            <form onSubmit={createPipeline} className="space-y-3">
+              <div>
+                <Label htmlFor="np-name">Pipeline name *</Label>
+                <Input id="np-name" required minLength={2} value={newPipeName} onChange={(e) => setNewPipeName(e.target.value)} placeholder="Enterprise Renewals" />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setNewPipeOpen(false)}>Cancel</Button>
+                <Button type="submit" loading={saving}>Create pipeline</Button>
+              </div>
+            </form>
+          </Modal>
+
+          <Modal open={!!editStage} onClose={() => setEditStage(null)} title="Edit pipeline stage">
+            {editStage && (
+              <form onSubmit={saveStage} className="space-y-3">
+                <div>
+                  <Label htmlFor="es-name">Stage name *</Label>
+                  <Input id="es-name" required value={editStage.name} onChange={(e) => setEditStage({ ...editStage, name: e.target.value })} />
+                </div>
+                <div>
+                  <Label htmlFor="es-prob">Probability (0–100%)</Label>
+                  <Input
+                    id="es-prob"
+                    type="number"
+                    min={0}
+                    max={100}
+                    required
+                    value={editStage.probability}
+                    onChange={(e) => setEditStage({ ...editStage, probability: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setEditStage(null)}>Cancel</Button>
+                  <Button type="submit" loading={saving}>Save stage</Button>
+                </div>
+              </form>
+            )}
+          </Modal>
         </div>
       )}
 

@@ -26,4 +26,7 @@ Centralized in `src/lib/permissions/rbac.ts`:
 - Strict Zod schema on profile updates (rejects injected `role` fields).
 - Formula-injection neutralization on CSV exports (`=`, `+`, `-`, `@` prefixed with `'`).
 - Append-only `audit_logs` enforced via SQLite triggers.
+- Uniform `/api/auth/forgot-password` response — reset tokens and URLs are **never** returned in API responses (delivered exclusively via Cloudflare Email Sending).
+- HTTP security headers (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`) configured in `next.config.ts` and on API responses.
+- Opportunistic expired-row cleanup on `sessions` and `password_reset_tokens`.
 - Zero hardcoded production secrets.

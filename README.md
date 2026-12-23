@@ -2,7 +2,7 @@
 
 A production-quality, multi-tenant B2B CRM and Sales Management SaaS built with **Next.js App Router (`vinext`)**, **React 19**, **TypeScript (strict)**, **Tailwind CSS v4**, **Recharts**, **TanStack Table**, and **Cloudflare Workers + D1**.
 
-**Live Demo:** https://nexora.weravens.com *(verified after deployment)*
+**Live Demo:** https://nexora.weravens.com
 
 ---
 

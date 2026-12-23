@@ -179,7 +179,7 @@ export default function DashboardPage() {
 
           {/* Lower widgets */}
           <div className="grid lg:grid-cols-3 gap-4">
-            <Card className="p-4">
+            <Card className="p-4 min-w-0">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-sm font-semibold">Recent Deals</h2>
                 <Link href="/deals" className="text-xs text-[var(--primary)] hover:underline">View all</Link>
@@ -199,7 +199,7 @@ export default function DashboardPage() {
               </div>
             </Card>
 
-            <Card className="p-4">
+            <Card className="p-4 min-w-0">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-sm font-semibold">Upcoming Tasks</h2>
                 <Link href="/activities" className="text-xs text-[var(--primary)] hover:underline">View all</Link>
@@ -221,7 +221,7 @@ export default function DashboardPage() {
               </div>
             </Card>
 
-            <Card className="p-4">
+            <Card className="p-4 min-w-0">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-sm font-semibold">Recent Activities</h2>
                 <Link href="/activities" className="text-xs text-[var(--primary)] hover:underline">View all</Link>

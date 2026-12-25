@@ -38,6 +38,7 @@ export default function DashboardPage() {
   if (error) return <Card className="p-6 text-sm text-[var(--danger)]">{error}</Card>;
 
   const k = data?.kpis;
+  const leadSourceTotal = data?.leadsBySource.reduce((total: number, source: any) => total + source.count, 0) ?? 0;
   const kpiCards = k
     ? [
         { label: "Total Revenue (Won)", value: formatCurrency(k.totalRevenueCents, "USD", { compact: true }), sub: `${k.wonDeals} won deals` },
@@ -92,9 +93,9 @@ export default function DashboardPage() {
                 ) : (
                   <ResponsiveContainer width="100%" height={256}>
                     <AreaChart data={data.revenueOverTime}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                      <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                      <XAxis dataKey="month" tick={{ fontSize: 11, fill: "var(--chart-axis)" }} />
+                      <YAxis tick={{ fontSize: 11, fill: "var(--chart-axis)" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
                       <Tooltip formatter={(v: any) => [`$${Number(v).toLocaleString()}`, "Revenue"]} />
                       <Area type="monotone" dataKey="revenue" stroke="#2563EB" fill="#2563EB" fillOpacity={0.15} strokeWidth={2} />
                     </AreaChart>
@@ -108,9 +109,9 @@ export default function DashboardPage() {
               <div className="h-64 w-full min-w-0">
                 <ResponsiveContainer width="100%" height={256}>
                   <BarChart data={data.dealsByStage}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="stage" tick={{ fontSize: 10 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                    <XAxis dataKey="stage" tick={{ fontSize: 10, fill: "var(--chart-axis)" }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--chart-axis)" }} />
                     <Tooltip />
                     <Bar dataKey="count" name="Deals" fill="#2563EB" radius={[4, 4, 0, 0]} />
                   </BarChart>
@@ -126,16 +127,33 @@ export default function DashboardPage() {
                 {data.leadsBySource.length === 0 ? (
                   <p className="text-xs text-[var(--muted-fg)] h-full flex items-center justify-center">No leads in this range.</p>
                 ) : (
-                  <ResponsiveContainer width="100%" height={224}>
-                    <PieChart>
-                      <Pie data={data.leadsBySource} dataKey="count" nameKey="source" cx="50%" cy="50%" outerRadius={72} label>
-                        {data.leadsBySource.map((_: any, i: number) => (
-                          <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip />
-                    </PieChart>
-                  </ResponsiveContainer>
+                  <div className="h-full flex items-center gap-2">
+                    <div className="h-36 w-[45%] min-w-[120px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie data={data.leadsBySource} dataKey="count" nameKey="source" cx="50%" cy="50%" innerRadius={42} outerRadius={62} paddingAngle={2} stroke="none">
+                            {data.leadsBySource.map((_: any, i: number) => (
+                              <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <text x="50%" y="47%" textAnchor="middle" className="fill-[var(--fg)] text-lg font-bold">{leadSourceTotal}</text>
+                          <text x="50%" y="61%" textAnchor="middle" className="fill-[var(--muted-fg)] text-[10px]">LEADS</text>
+                          <Tooltip />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <ul className="min-w-0 flex-1 space-y-1.5 text-[11px]" aria-label="Lead source breakdown">
+                      {data.leadsBySource.map((source: any, i: number) => (
+                        <li key={source.source} className="flex items-center justify-between gap-2">
+                          <span className="flex min-w-0 items-center gap-1.5 text-[var(--muted-fg)]">
+                            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: COLORS[i % COLORS.length] }} />
+                            <span className="truncate capitalize">{source.source}</span>
+                          </span>
+                          <span className="shrink-0 font-semibold tabular-nums">{source.count} <span className="font-normal text-[var(--muted-fg)]">{Math.round((source.count / leadSourceTotal) * 100)}%</span></span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </div>
             </Card>
@@ -148,9 +166,9 @@ export default function DashboardPage() {
                 ) : (
                   <ResponsiveContainer width="100%" height={224}>
                     <BarChart data={data.revenueOverTime}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                      <XAxis dataKey="month" tick={{ fontSize: 10 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                      <XAxis dataKey="month" tick={{ fontSize: 10, fill: "var(--chart-axis)" }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--chart-axis)" }} />
                       <Tooltip />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
                       <Bar dataKey="won" name="Won" fill="#16A34A" radius={[3, 3, 0, 0]} />
@@ -166,9 +184,9 @@ export default function DashboardPage() {
               <div className="h-56 w-full min-w-0">
                 <ResponsiveContainer width="100%" height={224}>
                   <BarChart data={data.repPerformance} layout="vertical">
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis type="number" tick={{ fontSize: 10 }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
-                    <YAxis type="category" dataKey="name" width={90} tick={{ fontSize: 10 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                    <XAxis type="number" tick={{ fontSize: 10, fill: "var(--chart-axis)" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
+                    <YAxis type="category" dataKey="name" width={90} tick={{ fontSize: 10, fill: "var(--chart-axis)" }} />
                     <Tooltip formatter={(v: any) => [`$${Number(v).toLocaleString()}`, "Won Revenue"]} />
                     <Bar dataKey="revenue" fill="#0EA5E9" radius={[0, 4, 4, 0]} />
                   </BarChart>

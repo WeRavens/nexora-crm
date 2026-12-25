@@ -22,6 +22,8 @@
   --info: #2563eb;
   --info-soft: #dbeafe;
   --ring: #2563eb;
+  --chart-grid: #dbe4ef;
+  --chart-axis: #475569;
   color-scheme: light;
 }
 
@@ -30,8 +32,8 @@
   --surface: #111827;
   --surface-2: #1e293b;
   --fg: #f8fafc;
-  --muted-fg: #94a3b8;
-  --border: #1e293b;
+  --muted-fg: #a8b6ca;
+  --border: #273449;
   --primary: #3b82f6;
   --primary-hover: #2563eb;
   --primary-fg: #ffffff;
@@ -45,6 +47,8 @@
   --info: #60a5fa;
   --info-soft: #172554;
   --ring: #60a5fa;
+  --chart-grid: #263449;
+  --chart-axis: #a8b6ca;
   color-scheme: dark;
 }
 

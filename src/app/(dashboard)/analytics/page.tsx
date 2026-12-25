@@ -81,9 +81,9 @@ export default function AnalyticsPage() {
               <div className="h-64 w-full min-w-0">
                 <ResponsiveContainer width="100%" height={256}>
                   <BarChart data={data.revenueOverTime}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: "var(--chart-axis)" }} />
+                    <YAxis tick={{ fontSize: 11, fill: "var(--chart-axis)" }} tickFormatter={(v) => `$${Math.round(v / 1000)}k`} />
                     <Tooltip formatter={(v: any) => [`$${Number(v).toLocaleString()}`, "Revenue"]} />
                     <Bar dataKey="revenue" name="Won Revenue" fill="#2563EB" radius={[4, 4, 0, 0]} />
                   </BarChart>
@@ -96,9 +96,9 @@ export default function AnalyticsPage() {
               <div className="h-64 w-full min-w-0">
                 <ResponsiveContainer width="100%" height={256}>
                   <BarChart data={data.leadsBySource}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="source" tick={{ fontSize: 10 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                    <XAxis dataKey="source" tick={{ fontSize: 10, fill: "var(--chart-axis)" }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--chart-axis)" }} />
                     <Tooltip />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Bar dataKey="count" name="Total Leads" fill="#3B82F6" radius={[3, 3, 0, 0]} />

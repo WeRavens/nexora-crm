@@ -20,3 +20,20 @@ jobs:
       - run: npm run lint
       - run: npm run test
       - run: npm run build
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Prepare local D1 database
+        run: |
+          npm run db:migrate:local
+          npx tsx scripts/generate-seed.ts
+          npm run db:seed:local
+      - name: Run Playwright E2E journeys
+        run: |
+          npx vite dev --port 5173 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:5173/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          npm run test:e2e
+          kill $SERVER_PID || true

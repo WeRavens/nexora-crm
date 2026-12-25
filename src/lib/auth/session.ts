@@ -1,6 +1,6 @@
 import { newId, randomToken, sha256Hex } from "@/lib/auth/crypto";
 import { forbidden } from "@/lib/errors/app-error";
-import type { AuthContext, Role } from "@/types";
+import type { AuthContext, RepVisibility, Role } from "@/types";
 
 export const SESSION_COOKIE = "nexora_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14;
@@ -23,6 +23,8 @@ export interface MembershipInfo {
   name: string;
   slug: string;
   role: Role;
+  defaultCurrency: string;
+  repVisibility: RepVisibility;
 }
 
 export async function createSession(db: D1Database, userId: string, organizationId: string | null) {
@@ -32,7 +34,6 @@ export async function createSession(db: D1Database, userId: string, organization
     .prepare("INSERT INTO sessions (id, user_id, token_hash, active_organization_id, expires_at) VALUES (?,?,?,?,?)")
     .bind(newId(), userId, await sha256Hex(token), organizationId, expiresAt.toISOString())
     .run();
-  // Opportunistic cleanup of expired sessions & reset tokens so tables stay bounded without a separate job.
   if (Math.random() < 0.05) {
     const now = new Date().toISOString();
     await db.batch([
@@ -46,7 +47,8 @@ export async function createSession(db: D1Database, userId: string, organization
 export async function listMemberships(db: D1Database, userId: string): Promise<MembershipInfo[]> {
   const { results } = await db
     .prepare(
-      `SELECT m.organization_id AS organizationId, o.name, o.slug, m.role
+      `SELECT m.organization_id AS organizationId, o.name, o.slug, m.role,
+              o.default_currency AS defaultCurrency, o.rep_visibility AS repVisibility
          FROM memberships m JOIN organizations o ON o.id = m.organization_id
         WHERE m.user_id = ? ORDER BY m.joined_at ASC`,
     )
@@ -56,8 +58,8 @@ export async function listMemberships(db: D1Database, userId: string): Promise<M
 }
 
 /**
- * Validates the session token and resolves the live organization role from `memberships`
- * (never from the cookie), so role changes and removals take effect on the next request.
+ * Validates the session token and resolves the live organization role & settings from DB
+ * (never from the cookie), so role/policy changes and removals take effect on the next request.
  */
 export async function resolveSession(db: D1Database, token: string | undefined | null): Promise<SessionState | null> {
   if (!token) return null;
@@ -87,6 +89,8 @@ export async function resolveSession(db: D1Database, token: string | undefined |
       organizationId: active.organizationId,
       organizationName: active.name,
       role: active.role,
+      defaultCurrency: active.defaultCurrency || "USD",
+      repVisibility: active.repVisibility === "own" ? "own" : "all",
     },
   };
 }
@@ -106,4 +110,25 @@ export async function revokeSessionByToken(db: D1Database, token: string): Promi
 
 export async function revokeAllUserSessions(db: D1Database, userId: string): Promise<void> {
   await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId).run();
+}
+
+export async function listUserSessions(db: D1Database, userId: string, currentSessionId: string) {
+  const now = new Date().toISOString();
+  const { results } = await db
+    .prepare(
+      `SELECT id, created_at AS createdAt, expires_at AS expiresAt, active_organization_id AS activeOrgId
+         FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC`,
+    )
+    .bind(userId, now)
+    .all<{ id: string; createdAt: string; expiresAt: string; activeOrgId: string | null }>();
+  return results.map((r) => ({ ...r, current: r.id === currentSessionId }));
+}
+
+export async function revokeSessionById(db: D1Database, userId: string, sessionId: string) {
+  await db.prepare("DELETE FROM sessions WHERE id = ? AND user_id = ?").bind(sessionId, userId).run();
+}
+
+export async function revokeOtherSessions(db: D1Database, userId: string, currentSessionId: string) {
+  const res = await db.prepare("DELETE FROM sessions WHERE user_id = ? AND id <> ?").bind(userId, currentSessionId).run();
+  return res.meta.changes ?? 0;
 }

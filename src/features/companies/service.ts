@@ -14,6 +14,7 @@ export interface CompanyRow {
   city: string | null;
   country: string | null;
   description: string | null;
+  tags: string;
   contactCount: number;
   dealCount: number;
   openValueCents: number;
@@ -30,6 +31,7 @@ export interface CompanyInput {
   city?: string | null;
   country?: string | null;
   description?: string | null;
+  tags?: string;
 }
 
 const SORT_COLS: Record<string, string> = {
@@ -44,12 +46,12 @@ export async function listCompanies(
   ctx: AuthContext,
   opts: { q?: string; industry?: string; country?: string; sort?: string; dir?: string; page: number; pageSize: number },
 ): Promise<Paged<CompanyRow>> {
-  const where: string[] = ["c.organization_id = ?"];
+  const where: string[] = ["c.organization_id = ?", "c.deleted_at IS NULL"];
   const args: unknown[] = [ctx.organizationId];
   if (opts.q) {
-    where.push("(c.name LIKE ? ESCAPE '\\' OR c.industry LIKE ? ESCAPE '\\' OR c.city LIKE ? ESCAPE '\\' OR c.country LIKE ? ESCAPE '\\')");
+    where.push("(c.name LIKE ? ESCAPE '\\' OR c.industry LIKE ? ESCAPE '\\' OR c.city LIKE ? ESCAPE '\\' OR c.country LIKE ? ESCAPE '\\' OR c.tags LIKE ? ESCAPE '\\')");
     const p = likePattern(opts.q);
-    args.push(p, p, p, p);
+    args.push(p, p, p, p, p);
   }
   if (opts.industry) {
     where.push("c.industry = ?");
@@ -68,11 +70,11 @@ export async function listCompanies(
     db.prepare(`SELECT COUNT(*) AS total FROM companies c WHERE ${whereSql}`).bind(...args).first<{ total: number }>(),
     db
       .prepare(
-        `SELECT c.id, c.name, c.website, c.industry, c.phone, c.address, c.city, c.country, c.description,
+        `SELECT c.id, c.name, c.website, c.industry, c.phone, c.address, c.city, c.country, c.description, c.tags,
                 c.created_at AS createdAt, c.updated_at AS updatedAt,
-                (SELECT COUNT(*) FROM contacts ct WHERE ct.company_id = c.id AND ct.organization_id = c.organization_id) AS contactCount,
-                (SELECT COUNT(*) FROM deals d WHERE d.company_id = c.id AND d.organization_id = c.organization_id) AS dealCount,
-                (SELECT COALESCE(SUM(d.amount_cents),0) FROM deals d WHERE d.company_id = c.id AND d.organization_id = c.organization_id AND d.status = 'open') AS openValueCents
+                (SELECT COUNT(*) FROM contacts ct WHERE ct.company_id = c.id AND ct.organization_id = c.organization_id AND ct.deleted_at IS NULL) AS contactCount,
+                (SELECT COUNT(*) FROM deals d WHERE d.company_id = c.id AND d.organization_id = c.organization_id AND d.deleted_at IS NULL) AS dealCount,
+                (SELECT COALESCE(SUM(d.amount_cents),0) FROM deals d WHERE d.company_id = c.id AND d.organization_id = c.organization_id AND d.status = 'open' AND d.deleted_at IS NULL) AS openValueCents
            FROM companies c
           WHERE ${whereSql}
           ORDER BY ${sortCol} ${sortDir}
@@ -88,9 +90,9 @@ export async function listCompanies(
 export async function getCompanyById(db: D1Database, ctx: AuthContext, id: string) {
   const company = await db
     .prepare(
-      `SELECT id, name, website, industry, phone, address, city, country, description,
+      `SELECT id, name, website, industry, phone, address, city, country, description, tags,
               created_at AS createdAt, updated_at AS updatedAt
-         FROM companies WHERE id = ? AND organization_id = ?`,
+         FROM companies WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
     )
     .bind(id, ctx.organizationId)
     .first();
@@ -100,7 +102,7 @@ export async function getCompanyById(db: D1Database, ctx: AuthContext, id: strin
     db
       .prepare(
         `SELECT id, first_name AS firstName, last_name AS lastName, email, phone, job_title AS jobTitle
-           FROM contacts WHERE company_id = ? AND organization_id = ? ORDER BY last_name ASC, first_name ASC`,
+           FROM contacts WHERE company_id = ? AND organization_id = ? AND deleted_at IS NULL ORDER BY last_name ASC, first_name ASC`,
       )
       .bind(id, ctx.organizationId)
       .all(),
@@ -111,7 +113,7 @@ export async function getCompanyById(db: D1Database, ctx: AuthContext, id: strin
            FROM deals d
            JOIN pipeline_stages s ON s.id = d.stage_id
            LEFT JOIN profiles p ON p.id = d.owner_id
-          WHERE d.company_id = ? AND d.organization_id = ?
+          WHERE d.company_id = ? AND d.organization_id = ? AND d.deleted_at IS NULL
           ORDER BY d.created_at DESC`,
       )
       .bind(id, ctx.organizationId)
@@ -121,7 +123,7 @@ export async function getCompanyById(db: D1Database, ctx: AuthContext, id: strin
         `SELECT a.id, a.type, a.subject, a.description, a.status, a.priority, a.due_at AS dueAt, a.created_at AS createdAt,
                 p.full_name AS assigneeName
            FROM activities a LEFT JOIN profiles p ON p.id = a.assigned_to
-          WHERE a.company_id = ? AND a.organization_id = ?
+          WHERE a.company_id = ? AND a.organization_id = ? AND a.deleted_at IS NULL
           ORDER BY a.created_at DESC LIMIT 50`,
       )
       .bind(id, ctx.organizationId)
@@ -137,22 +139,13 @@ export async function createCompany(db: D1Database, ctx: AuthContext, input: Com
   await db.batch([
     db
       .prepare(
-        `INSERT INTO companies (id, organization_id, name, website, industry, phone, address, city, country, description, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO companies (id, organization_id, name, website, industry, phone, address, city, country, description, tags, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .bind(
-        id,
-        ctx.organizationId,
-        input.name,
-        input.website ?? null,
-        input.industry ?? null,
-        input.phone ?? null,
-        input.address ?? null,
-        input.city ?? null,
-        input.country ?? null,
-        input.description ?? null,
-        now,
-        now,
+        id, ctx.organizationId, input.name, input.website ?? null, input.industry ?? null,
+        input.phone ?? null, input.address ?? null, input.city ?? null, input.country ?? null,
+        input.description ?? null, input.tags ?? "", now, now,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "company.created", "company", id, { name: input.name }),
   ]);
@@ -161,7 +154,7 @@ export async function createCompany(db: D1Database, ctx: AuthContext, input: Com
 
 export async function updateCompany(db: D1Database, ctx: AuthContext, id: string, input: CompanyInput) {
   const exists = await db
-    .prepare("SELECT id FROM companies WHERE id = ? AND organization_id = ?")
+    .prepare("SELECT id FROM companies WHERE id = ? AND organization_id = ? AND deleted_at IS NULL")
     .bind(id, ctx.organizationId)
     .first();
   if (!exists) throw notFound("Company not found.");
@@ -169,21 +162,13 @@ export async function updateCompany(db: D1Database, ctx: AuthContext, id: string
     db
       .prepare(
         `UPDATE companies
-            SET name = ?, website = ?, industry = ?, phone = ?, address = ?, city = ?, country = ?, description = ?, updated_at = ?
-          WHERE id = ? AND organization_id = ?`,
+            SET name = ?, website = ?, industry = ?, phone = ?, address = ?, city = ?, country = ?, description = ?, tags = ?, updated_at = ?
+          WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
       )
       .bind(
-        input.name,
-        input.website ?? null,
-        input.industry ?? null,
-        input.phone ?? null,
-        input.address ?? null,
-        input.city ?? null,
-        input.country ?? null,
-        input.description ?? null,
-        new Date().toISOString(),
-        id,
-        ctx.organizationId,
+        input.name, input.website ?? null, input.industry ?? null, input.phone ?? null,
+        input.address ?? null, input.city ?? null, input.country ?? null, input.description ?? null,
+        input.tags ?? "", new Date().toISOString(), id, ctx.organizationId,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "company.updated", "company", id, { name: input.name }),
   ]);
@@ -192,7 +177,7 @@ export async function updateCompany(db: D1Database, ctx: AuthContext, id: string
 
 export async function deleteCompany(db: D1Database, ctx: AuthContext, id: string) {
   const exists = await db
-    .prepare("SELECT name FROM companies WHERE id = ? AND organization_id = ?")
+    .prepare("SELECT name FROM companies WHERE id = ? AND organization_id = ? AND deleted_at IS NULL")
     .bind(id, ctx.organizationId)
     .first<{ name: string }>();
   if (!exists) throw notFound("Company not found.");
@@ -200,9 +185,9 @@ export async function deleteCompany(db: D1Database, ctx: AuthContext, id: string
   const deps = await db
     .prepare(
       `SELECT
-         (SELECT COUNT(*) FROM contacts WHERE company_id = ? AND organization_id = ?) AS contacts,
-         (SELECT COUNT(*) FROM deals WHERE company_id = ? AND organization_id = ?) AS deals,
-         (SELECT COUNT(*) FROM leads WHERE company_id = ? AND organization_id = ?) AS leads`,
+         (SELECT COUNT(*) FROM contacts WHERE company_id = ? AND organization_id = ? AND deleted_at IS NULL) AS contacts,
+         (SELECT COUNT(*) FROM deals WHERE company_id = ? AND organization_id = ? AND deleted_at IS NULL) AS deals,
+         (SELECT COUNT(*) FROM leads WHERE company_id = ? AND organization_id = ? AND deleted_at IS NULL) AS leads`,
     )
     .bind(id, ctx.organizationId, id, ctx.organizationId, id, ctx.organizationId)
     .first<{ contacts: number; deals: number; leads: number }>();
@@ -213,8 +198,9 @@ export async function deleteCompany(db: D1Database, ctx: AuthContext, id: string
       `Cannot delete "${exists.name}" while it has ${deps?.contacts ?? 0} contact(s), ${deps?.deals ?? 0} deal(s), and ${deps?.leads ?? 0} lead(s). Reassign or remove them first.`,
     );
   }
+  const now = new Date().toISOString();
   await db.batch([
-    db.prepare("DELETE FROM companies WHERE id = ? AND organization_id = ?").bind(id, ctx.organizationId),
+    db.prepare("UPDATE companies SET deleted_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?").bind(now, now, id, ctx.organizationId),
     auditStmt(db, ctx.organizationId, ctx.userId, "company.deleted", "company", id, { name: exists.name }),
   ]);
 }

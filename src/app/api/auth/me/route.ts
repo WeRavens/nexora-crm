@@ -14,7 +14,13 @@ export const GET = sessionRoute(async ({ db, state }) => {
   return {
     user: { id: state.identity.userId, email: state.identity.email, fullName: state.identity.fullName },
     activeOrganization: state.ctx
-      ? { id: state.ctx.organizationId, name: state.ctx.organizationName, role: state.ctx.role }
+      ? {
+          id: state.ctx.organizationId,
+          name: state.ctx.organizationName,
+          role: state.ctx.role,
+          defaultCurrency: state.ctx.defaultCurrency,
+          repVisibility: state.ctx.repVisibility,
+        }
       : null,
     memberships,
     unreadCount,

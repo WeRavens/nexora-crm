@@ -6,9 +6,12 @@ import { Building2, Plus, Search, Pencil, Trash2 } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency } from "@/lib/utils/currency";
+import { useOrgConfig } from "@/components/providers/org-config";
 import { Button, ConfirmDialog, EmptyState, FieldError, Input, Label, Modal, PageHeader, Textarea } from "@/components/ui";
 import { DataTable } from "@/components/shared/data-table";
+import { CsvImportModal } from "@/components/shared/csv-import-modal";
 import { useToast } from "@/components/ui/toast";
+import { Upload } from "lucide-react";
 
 interface Company {
   id: string;
@@ -29,6 +32,8 @@ const emptyForm = { name: "", website: "", industry: "", phone: "", city: "", co
 
 export default function CompaniesPage() {
   const { toast } = useToast();
+  const { defaultCurrency } = useOrgConfig();
+  const [importOpen, setImportOpen] = useState(false);
   const [items, setItems] = useState<Company[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -151,7 +156,7 @@ export default function CompaniesPage() {
     { header: "Deals", cell: ({ row }) => <span className="tabular-nums">{row.original.dealCount}</span> },
     {
       header: "Open Pipeline",
-      cell: ({ row }) => <span className="tabular-nums font-medium">{formatCurrency(row.original.openValueCents)}</span>,
+      cell: ({ row }) => <span className="tabular-nums font-medium">{formatCurrency(row.original.openValueCents, defaultCurrency)}</span>,
     },
     {
       header: "",
@@ -175,10 +180,16 @@ export default function CompaniesPage() {
         title="Companies"
         description="Manage B2B accounts, contacts, and open pipeline value."
         actions={
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" />
-            New company
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4" />
+              Import CSV
+            </Button>
+            <Button onClick={openCreate}>
+              <Plus className="h-4 w-4" />
+              New company
+            </Button>
+          </>
         }
       />
 
@@ -309,6 +320,7 @@ export default function CompaniesPage() {
         title="Delete company"
         description={`Delete "${delTarget?.name}"? Companies with linked contacts, deals, or leads are protected from deletion.`}
       />
+      <CsvImportModal open={importOpen} onClose={() => setImportOpen(false)} entity="companies" onImported={load} />
     </div>
   );
 }

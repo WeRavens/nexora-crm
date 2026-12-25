@@ -49,7 +49,7 @@ describe("auth, onboarding & invitation integration", () => {
     const db = createTestD1();
     const ownerId = await registerUser(db, { fullName: "Owner", email: "owner@acme.test", password: "Password123" });
     const { organizationId } = await createOrganization(db, ownerId, { name: "Acme", industry: null, website: null });
-    const ownerCtx = { userId: ownerId, email: "owner@acme.test", fullName: "Owner", sessionId: "s1", organizationId, organizationName: "Acme", role: "owner" as const };
+    const ownerCtx = { userId: ownerId, email: "owner@acme.test", fullName: "Owner", sessionId: "s1", organizationId, organizationName: "Acme", role: "owner" as const, defaultCurrency: "USD", repVisibility: "all" as const };
 
     const inv = await createInvitation(db, ownerCtx, { email: "rep@acme.test", role: "sales_rep" });
     const repId = await registerUser(db, { fullName: "Rep", email: "rep@acme.test", password: "Password123" });

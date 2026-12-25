@@ -25,4 +25,11 @@ describe("currency utilities (integer cents)", () => {
     expect(weightedCents(500000, 0)).toBe(0);
     expect(weightedCents(500000, 100)).toBe(500000);
   });
+
+  it("supports zero-decimal currencies such as IDR and JPY", () => {
+    expect(parseCurrencyToCents("Rp 15000000")).toBe(1500000000);
+    expect(formatCurrency(1500000000, "IDR")).toContain("15.000.000");
+    expect(centsToInput(1500000000, "IDR")).toBe("15000000");
+    expect(formatCurrency(500000, "JPY")).toBe("¥5,000");
+  });
 });

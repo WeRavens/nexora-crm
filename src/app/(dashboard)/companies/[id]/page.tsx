@@ -7,16 +7,22 @@ import { ArrowLeft, Globe, MapPin, Phone } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency } from "@/lib/utils/currency";
 import { Badge, Card, PageHeader, Skeleton, statusTone } from "@/components/ui";
+import { QuickActivityCard } from "@/components/shared/quick-activity-card";
 
 export default function CompanyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = () => {
     apiFetch(`/api/companies/${id}`)
       .then(setData)
       .catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load company."));
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   if (error) {
@@ -62,6 +68,7 @@ export default function CompanyDetailPage() {
         </Card>
 
         <div className="lg:col-span-2 space-y-4">
+          <QuickActivityCard companyId={id} onAdded={load} />
           <Card className="p-5">
             <h2 className="text-sm font-semibold mb-3">Deals ({deals.length})</h2>
             {deals.length === 0 ? (

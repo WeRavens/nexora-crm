@@ -2,13 +2,14 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { UserPlus, Plus, Search, Pencil, Trash2, ArrowRightCircle } from "lucide-react";
+import { UserPlus, Plus, Search, Pencil, Trash2, ArrowRightCircle, Upload } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { centsToInput, formatCurrency } from "@/lib/utils/currency";
 import { LEAD_SOURCES, SOURCE_LABELS, type LeadSource } from "@/types";
 import { Badge, Button, ConfirmDialog, EmptyState, FieldError, Input, Label, Modal, PageHeader, Select, statusTone } from "@/components/ui";
 import { DataTable } from "@/components/shared/data-table";
+import { CsvImportModal } from "@/components/shared/csv-import-modal";
 import { useToast } from "@/components/ui/toast";
 
 interface Lead {
@@ -67,6 +68,7 @@ export default function LeadsPage() {
 
   const [delTarget, setDelTarget] = useState<Lead | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -242,7 +244,12 @@ export default function LeadsPage() {
       <PageHeader
         title="Leads"
         description="Track inbound and outbound prospects, qualify them, and convert into deals."
-        actions={<Button onClick={openCreate}><Plus className="h-4 w-4" />New lead</Button>}
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" />Import CSV</Button>
+            <Button onClick={openCreate}><Plus className="h-4 w-4" />New lead</Button>
+          </>
+        }
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -383,6 +390,7 @@ export default function LeadsPage() {
         title="Delete lead"
         description={`Delete "${delTarget?.title}"? Converted leads are preserved for history.`}
       />
+      <CsvImportModal open={importOpen} onClose={() => setImportOpen(false)} entity="leads" onImported={load} />
     </div>
   );
 }

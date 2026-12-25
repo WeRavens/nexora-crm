@@ -3,6 +3,7 @@ import { auditStmt, notifyStmt } from "@/lib/audit/logger";
 import { badRequest, conflict, forbidden, notFound } from "@/lib/errors/app-error";
 import { canAssignTo, requireModifyRecord } from "@/lib/permissions/rbac";
 import { likePattern } from "@/lib/utils";
+import { dispatchWebhookEvent } from "@/lib/webhooks/dispatcher";
 import type { AuthContext, Paged } from "@/types";
 
 export interface LeadInput {
@@ -13,11 +14,12 @@ export interface LeadInput {
   source: string;
   status: string;
   score: number;
-  estimatedValue: number; // integer cents
+  estimatedValue: number;
   currency: string;
   ownerId?: string | null;
   companyId?: string | null;
   contactId?: string | null;
+  tags?: string;
 }
 
 const SORT_COLS: Record<string, string> = {
@@ -33,12 +35,16 @@ export async function listLeads(
   ctx: AuthContext,
   opts: { q?: string; status?: string; source?: string; ownerId?: string; sort?: string; dir?: string; page: number; pageSize: number },
 ): Promise<Paged<Record<string, unknown>>> {
-  const where: string[] = ["l.organization_id = ?"];
+  const where: string[] = ["l.organization_id = ?", "l.deleted_at IS NULL"];
   const args: unknown[] = [ctx.organizationId];
+  if (ctx.role === "sales_rep" && ctx.repVisibility === "own") {
+    where.push("l.owner_id = ?");
+    args.push(ctx.userId);
+  }
   if (opts.q) {
-    where.push("(l.title LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\' OR l.contact_email LIKE ? ESCAPE '\\' OR l.company_name LIKE ? ESCAPE '\\')");
+    where.push("(l.title LIKE ? ESCAPE '\\' OR l.contact_name LIKE ? ESCAPE '\\' OR l.contact_email LIKE ? ESCAPE '\\' OR l.company_name LIKE ? ESCAPE '\\' OR l.tags LIKE ? ESCAPE '\\')");
     const p = likePattern(opts.q);
-    args.push(p, p, p, p);
+    args.push(p, p, p, p, p);
   }
   if (opts.status) {
     where.push("l.status = ?");
@@ -62,7 +68,7 @@ export async function listLeads(
     db
       .prepare(
         `SELECT l.id, l.title, l.contact_name AS contactName, l.contact_email AS contactEmail, l.company_name AS companyName,
-                l.source, l.status, l.score, l.estimated_value_cents AS estimatedValueCents, l.currency,
+                l.source, l.status, l.score, l.estimated_value_cents AS estimatedValueCents, l.currency, l.tags,
                 l.owner_id AS ownerId, p.full_name AS ownerName, l.company_id AS companyId, l.contact_id AS contactId,
                 l.converted_deal_id AS convertedDealId, l.converted_at AS convertedAt,
                 l.created_at AS createdAt, l.updated_at AS updatedAt
@@ -81,23 +87,26 @@ export async function getLeadById(db: D1Database, ctx: AuthContext, id: string) 
   const lead = await db
     .prepare(
       `SELECT l.id, l.title, l.contact_name AS contactName, l.contact_email AS contactEmail, l.company_name AS companyName,
-              l.source, l.status, l.score, l.estimated_value_cents AS estimatedValueCents, l.currency,
+              l.source, l.status, l.score, l.estimated_value_cents AS estimatedValueCents, l.currency, l.tags,
               l.owner_id AS ownerId, p.full_name AS ownerName, l.company_id AS companyId, l.contact_id AS contactId,
               l.converted_deal_id AS convertedDealId, l.converted_at AS convertedAt,
               l.created_at AS createdAt, l.updated_at AS updatedAt
          FROM leads l LEFT JOIN profiles p ON p.id = l.owner_id
-        WHERE l.id = ? AND l.organization_id = ?`,
+        WHERE l.id = ? AND l.organization_id = ? AND l.deleted_at IS NULL`,
     )
     .bind(id, ctx.organizationId)
-    .first();
+    .first<{ ownerId: string | null; [k: string]: unknown }>();
   if (!lead) throw notFound("Lead not found.");
+  if (ctx.role === "sales_rep" && ctx.repVisibility === "own" && lead.ownerId !== ctx.userId) {
+    throw notFound("Lead not found.");
+  }
 
   const activities = await db
     .prepare(
       `SELECT a.id, a.type, a.subject, a.description, a.status, a.priority, a.due_at AS dueAt, a.created_at AS createdAt,
               p.full_name AS assigneeName
          FROM activities a LEFT JOIN profiles p ON p.id = a.assigned_to
-        WHERE a.lead_id = ? AND a.organization_id = ? ORDER BY a.created_at DESC LIMIT 50`,
+        WHERE a.lead_id = ? AND a.organization_id = ? AND a.deleted_at IS NULL ORDER BY a.created_at DESC LIMIT 50`,
     )
     .bind(id, ctx.organizationId)
     .all();
@@ -118,38 +127,27 @@ export async function createLead(db: D1Database, ctx: AuthContext, input: LeadIn
     db
       .prepare(
         `INSERT INTO leads (id, organization_id, company_id, contact_id, title, contact_name, contact_email, company_name,
-                            source, status, score, estimated_value_cents, currency, owner_id, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                            source, status, score, estimated_value_cents, currency, tags, owner_id, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .bind(
-        id,
-        ctx.organizationId,
-        input.companyId ?? null,
-        input.contactId ?? null,
-        input.title,
-        input.contactName ?? null,
-        input.contactEmail ?? null,
-        input.companyName ?? null,
-        input.source,
-        input.status,
-        input.score,
-        input.estimatedValue,
-        input.currency,
-        ownerId,
-        now,
-        now,
+        id, ctx.organizationId, input.companyId ?? null, input.contactId ?? null, input.title,
+        input.contactName ?? null, input.contactEmail ?? null, input.companyName ?? null,
+        input.source, input.status, input.score, input.estimatedValue, input.currency,
+        input.tags ?? "", ownerId, now, now,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "lead.created", "lead", id, { title: input.title }),
     ...(ownerId && ownerId !== ctx.userId
       ? [notifyStmt(db, ctx.organizationId, ownerId, "New lead assigned", `${input.title} was assigned to you.`, "assignment")]
       : []),
   ]);
+  await dispatchWebhookEvent(db, ctx.organizationId, "lead.created", { id, title: input.title, source: input.source, estimatedValueCents: input.estimatedValue });
   return { id };
 }
 
 export async function updateLead(db: D1Database, ctx: AuthContext, id: string, input: LeadInput) {
   const existing = await db
-    .prepare("SELECT owner_id AS ownerId, status FROM leads WHERE id = ? AND organization_id = ?")
+    .prepare("SELECT owner_id AS ownerId, status FROM leads WHERE id = ? AND organization_id = ? AND deleted_at IS NULL")
     .bind(id, ctx.organizationId)
     .first<{ ownerId: string | null; status: string }>();
   if (!existing) throw notFound("Lead not found.");
@@ -164,23 +162,13 @@ export async function updateLead(db: D1Database, ctx: AuthContext, id: string, i
       .prepare(
         `UPDATE leads
             SET title = ?, contact_name = ?, contact_email = ?, company_name = ?, source = ?, status = ?,
-                score = ?, estimated_value_cents = ?, currency = ?, owner_id = ?, updated_at = ?
-          WHERE id = ? AND organization_id = ?`,
+                score = ?, estimated_value_cents = ?, currency = ?, tags = ?, owner_id = ?, updated_at = ?
+          WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
       )
       .bind(
-        input.title,
-        input.contactName ?? null,
-        input.contactEmail ?? null,
-        input.companyName ?? null,
-        input.source,
-        input.status,
-        input.score,
-        input.estimatedValue,
-        input.currency,
-        ownerId,
-        new Date().toISOString(),
-        id,
-        ctx.organizationId,
+        input.title, input.contactName ?? null, input.contactEmail ?? null, input.companyName ?? null,
+        input.source, input.status, input.score, input.estimatedValue, input.currency,
+        input.tags ?? "", ownerId, new Date().toISOString(), id, ctx.organizationId,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "lead.updated", "lead", id, { status: input.status }),
   ]);
@@ -189,22 +177,19 @@ export async function updateLead(db: D1Database, ctx: AuthContext, id: string, i
 
 export async function deleteLead(db: D1Database, ctx: AuthContext, id: string) {
   const existing = await db
-    .prepare("SELECT owner_id AS ownerId, status, title FROM leads WHERE id = ? AND organization_id = ?")
+    .prepare("SELECT owner_id AS ownerId, status, title FROM leads WHERE id = ? AND organization_id = ? AND deleted_at IS NULL")
     .bind(id, ctx.organizationId)
     .first<{ ownerId: string | null; status: string; title: string }>();
   if (!existing) throw notFound("Lead not found.");
   requireModifyRecord(ctx, existing.ownerId);
   if (existing.status === "converted") throw conflict("Converted leads are kept for deal history and cannot be deleted.");
+  const now = new Date().toISOString();
   await db.batch([
-    db.prepare("DELETE FROM leads WHERE id = ? AND organization_id = ?").bind(id, ctx.organizationId),
+    db.prepare("UPDATE leads SET deleted_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?").bind(now, now, id, ctx.organizationId),
     auditStmt(db, ctx.organizationId, ctx.userId, "lead.deleted", "lead", id, { title: existing.title }),
   ]);
 }
 
-/**
- * Atomic, idempotent lead conversion into Company (optional/reused) + Contact (reused if email exists) + Deal.
- * Calling convert twice on the same lead returns the existing converted records without duplicates.
- */
 export async function convertLead(
   db: D1Database,
   ctx: AuthContext,
@@ -225,7 +210,7 @@ export async function convertLead(
               company_id AS companyId, contact_id AS contactId, source, status,
               estimated_value_cents AS estimatedValueCents, currency, owner_id AS ownerId,
               converted_deal_id AS convertedDealId
-         FROM leads WHERE id = ? AND organization_id = ?`,
+         FROM leads WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
     )
     .bind(leadId, ctx.organizationId)
     .first<{
@@ -243,7 +228,6 @@ export async function convertLead(
     throw badRequest("Unqualified leads cannot be converted. Qualify the lead first.");
   }
 
-  // Resolve pipeline & stage within org.
   let pipelineId = input.pipelineId ?? null;
   if (!pipelineId) {
     const def = await db
@@ -278,11 +262,10 @@ export async function convertLead(
   const now = new Date().toISOString();
   const stmts: D1PreparedStatement[] = [];
 
-  // 1) Company: reuse linked or matching by name, else create if requested & named.
   let companyId = lead.companyId;
   if (!companyId && input.createCompany !== false && lead.companyName) {
     const existingCo = await db
-      .prepare("SELECT id FROM companies WHERE organization_id = ? AND lower(name) = lower(?) LIMIT 1")
+      .prepare("SELECT id FROM companies WHERE organization_id = ? AND lower(name) = lower(?) AND deleted_at IS NULL LIMIT 1")
       .bind(ctx.organizationId, lead.companyName)
       .first<{ id: string }>();
     if (existingCo) {
@@ -297,11 +280,10 @@ export async function convertLead(
     }
   }
 
-  // 2) Contact: reuse linked or matching by email, else create.
   let contactId = lead.contactId;
   if (!contactId && lead.contactEmail) {
     const existingCt = await db
-      .prepare("SELECT id FROM contacts WHERE organization_id = ? AND lower(email) = lower(?) LIMIT 1")
+      .prepare("SELECT id FROM contacts WHERE organization_id = ? AND lower(email) = lower(?) AND deleted_at IS NULL LIMIT 1")
       .bind(ctx.organizationId, lead.contactEmail)
       .first<{ id: string }>();
     if (existingCt) contactId = existingCt.id;
@@ -321,7 +303,6 @@ export async function convertLead(
     );
   }
 
-  // 3) Deal
   const dealId = newId();
   const dealTitle = input.dealTitle || lead.title;
   const amountCents = input.amount ?? lead.estimatedValueCents;
@@ -334,22 +315,9 @@ export async function convertLead(
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .bind(
-        dealId,
-        ctx.organizationId,
-        pipelineId,
-        stageId,
-        companyId ?? null,
-        contactId,
-        lead.id,
-        dealTitle,
-        amountCents,
-        lead.currency,
-        input.expectedCloseDate ?? null,
-        dealStatus,
-        ownerId,
-        now,
-        now,
-        dealStatus === "open" ? null : now,
+        dealId, ctx.organizationId, pipelineId, stageId, companyId ?? null, contactId, lead.id,
+        dealTitle, amountCents, lead.currency, input.expectedCloseDate ?? null, dealStatus,
+        ownerId, now, now, dealStatus === "open" ? null : now,
       ),
     db
       .prepare(
@@ -362,5 +330,6 @@ export async function convertLead(
   );
 
   await db.batch(stmts);
+  await dispatchWebhookEvent(db, ctx.organizationId, "lead.converted", { leadId: lead.id, dealId, contactId, companyId, dealTitle, amountCents });
   return { dealId, contactId, companyId, alreadyConverted: false };
 }

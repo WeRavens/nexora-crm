@@ -14,17 +14,17 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
   const dealArgs = cutoff ? [ctx.organizationId, cutoff] : [ctx.organizationId];
   const leadArgs = cutoff ? [ctx.organizationId, cutoff] : [ctx.organizationId];
 
-  const [dealsRaw, leadsRaw, byStage, bySource, repPerf, recentActivities, upcomingTasks, recentDeals] = await Promise.all([
+  const [dealsRaw, leadsRaw, byStage, bySource, repPerf, recentActivities, upcomingTasks, recentDeals, lostReasons] = await Promise.all([
     db
       .prepare(
         `SELECT d.amount_cents AS amountCents, d.status, s.probability, d.created_at AS createdAt, d.closed_at AS closedAt
            FROM deals d JOIN pipeline_stages s ON s.id = d.stage_id
-          WHERE d.organization_id = ? ${dealDateCond}`,
+          WHERE d.organization_id = ? AND d.deleted_at IS NULL ${dealDateCond}`,
       )
       .bind(...dealArgs)
       .all<{ amountCents: number; status: "open" | "won" | "lost"; probability: number; createdAt: string; closedAt: string | null }>(),
     db
-      .prepare(`SELECT l.status FROM leads l WHERE l.organization_id = ? ${leadDateCond}`)
+      .prepare(`SELECT l.status FROM leads l WHERE l.organization_id = ? AND l.deleted_at IS NULL ${leadDateCond}`)
       .bind(...leadArgs)
       .all<{ status: "new" | "contacted" | "qualified" | "unqualified" | "converted" }>(),
     db
@@ -33,7 +33,7 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
                 COUNT(d.id) AS count, COALESCE(SUM(d.amount_cents),0) AS valueCents
            FROM pipeline_stages s
            JOIN pipelines pl ON pl.id = s.pipeline_id AND pl.is_default = 1
-           LEFT JOIN deals d ON d.stage_id = s.id AND d.organization_id = s.organization_id ${cutoff ? "AND d.created_at >= ?" : ""}
+           LEFT JOIN deals d ON d.stage_id = s.id AND d.organization_id = s.organization_id AND d.deleted_at IS NULL ${cutoff ? "AND d.created_at >= ?" : ""}
           WHERE s.organization_id = ?
           GROUP BY s.id, s.name, s.position, s.stage_type
           ORDER BY s.position ASC`,
@@ -44,7 +44,7 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
       .prepare(
         `SELECT l.source, COUNT(*) AS count,
                 SUM(CASE WHEN l.status = 'converted' THEN 1 ELSE 0 END) AS converted
-           FROM leads l WHERE l.organization_id = ? ${leadDateCond}
+           FROM leads l WHERE l.organization_id = ? AND l.deleted_at IS NULL ${leadDateCond}
           GROUP BY l.source ORDER BY count DESC`,
       )
       .bind(...leadArgs)
@@ -57,7 +57,7 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
                 COALESCE(SUM(CASE WHEN d.status = 'won' THEN d.amount_cents ELSE 0 END),0) AS revenueCents
            FROM memberships m
            JOIN profiles p ON p.id = m.user_id
-           LEFT JOIN deals d ON d.owner_id = m.user_id AND d.organization_id = m.organization_id ${cutoff ? "AND d.created_at >= ?" : ""}
+           LEFT JOIN deals d ON d.owner_id = m.user_id AND d.organization_id = m.organization_id AND d.deleted_at IS NULL ${cutoff ? "AND d.created_at >= ?" : ""}
           WHERE m.organization_id = ?
           GROUP BY p.id, p.full_name, m.role
           ORDER BY revenueCents DESC, wonDeals DESC`,
@@ -69,7 +69,7 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
         `SELECT a.id, a.type, a.subject, a.status, a.priority, a.due_at AS dueAt, a.created_at AS createdAt,
                 p.full_name AS assigneeName
            FROM activities a LEFT JOIN profiles p ON p.id = a.assigned_to
-          WHERE a.organization_id = ? ORDER BY a.created_at DESC LIMIT 8`,
+          WHERE a.organization_id = ? AND a.deleted_at IS NULL ORDER BY a.created_at DESC LIMIT 8`,
       )
       .bind(ctx.organizationId)
       .all(),
@@ -77,7 +77,7 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
       .prepare(
         `SELECT a.id, a.type, a.subject, a.priority, a.due_at AS dueAt, p.full_name AS assigneeName
            FROM activities a LEFT JOIN profiles p ON p.id = a.assigned_to
-          WHERE a.organization_id = ? AND a.status = 'open' AND a.due_at IS NOT NULL
+          WHERE a.organization_id = ? AND a.deleted_at IS NULL AND a.status = 'open' AND a.due_at IS NOT NULL
           ORDER BY a.due_at ASC LIMIT 8`,
       )
       .bind(ctx.organizationId)
@@ -90,13 +90,21 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
            JOIN pipeline_stages s ON s.id = d.stage_id
            LEFT JOIN companies co ON co.id = d.company_id
            LEFT JOIN profiles p ON p.id = d.owner_id
-          WHERE d.organization_id = ? ORDER BY d.created_at DESC LIMIT 6`,
+          WHERE d.organization_id = ? AND d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 6`,
       )
       .bind(ctx.organizationId)
       .all(),
+    db
+      .prepare(
+        `SELECT COALESCE(NULLIF(trim(d.lost_reason), ''), 'Unspecified') AS reason, COUNT(*) AS count, COALESCE(SUM(d.amount_cents),0) AS valueCents
+           FROM deals d
+          WHERE d.organization_id = ? AND d.deleted_at IS NULL AND d.status = 'lost' ${dealDateCond}
+          GROUP BY reason ORDER BY count DESC`,
+      )
+      .bind(...dealArgs)
+      .all<{ reason: string; count: number; valueCents: number }>(),
   ]);
 
-  // Monthly time-series (always pulled by closed_at for won/lost revenue accuracy).
   const monthlyRows = await db
     .prepare(
       `SELECT substr(COALESCE(d.closed_at, d.created_at), 1, 7) AS month,
@@ -104,7 +112,7 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
               COUNT(CASE WHEN d.status = 'won' THEN 1 END) AS wonCount,
               COUNT(CASE WHEN d.status = 'lost' THEN 1 END) AS lostCount
          FROM deals d
-        WHERE d.organization_id = ? AND d.status IN ('won','lost') ${cutoff ? "AND COALESCE(d.closed_at, d.created_at) >= ?" : ""}
+        WHERE d.organization_id = ? AND d.deleted_at IS NULL AND d.status IN ('won','lost') ${cutoff ? "AND COALESCE(d.closed_at, d.created_at) >= ?" : ""}
         GROUP BY month ORDER BY month ASC`,
     )
     .bind(...dealArgs)
@@ -113,6 +121,7 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
   const kpis = computeKpis(dealsRaw.results, leadsRaw.results);
 
   return {
+    currency: ctx.defaultCurrency || "USD",
     kpis,
     revenueOverTime: monthlyRows.results.map((r) => ({
       month: r.month,
@@ -137,6 +146,7 @@ export async function getDashboardData(db: D1Database, ctx: AuthContext, range: 
       ...r,
       revenue: Math.round(r.revenueCents / 100),
     })),
+    lostReasons: lostReasons.results,
     recentActivities: recentActivities.results,
     upcomingTasks: upcomingTasks.results,
     recentDeals: recentDeals.results,
@@ -149,9 +159,9 @@ export async function exportCsv(db: D1Database, ctx: AuthContext, type: string, 
     const { results } = await db
       .prepare(
         `SELECT l.title, l.contact_name AS contactName, l.contact_email AS contactEmail, l.company_name AS companyName,
-                l.source, l.status, l.score, l.estimated_value_cents AS valueCents, l.currency, p.full_name AS owner, l.created_at AS createdAt
+                l.source, l.status, l.score, l.estimated_value_cents AS valueCents, l.currency, l.tags, p.full_name AS owner, l.created_at AS createdAt
            FROM leads l LEFT JOIN profiles p ON p.id = l.owner_id
-          WHERE l.organization_id = ? ${cutoff ? "AND l.created_at >= ?" : ""}
+          WHERE l.organization_id = ? AND l.deleted_at IS NULL ${cutoff ? "AND l.created_at >= ?" : ""}
           ORDER BY l.created_at DESC`,
       )
       .bind(...(cutoff ? [ctx.organizationId, cutoff] : [ctx.organizationId]))
@@ -159,10 +169,10 @@ export async function exportCsv(db: D1Database, ctx: AuthContext, type: string, 
     return {
       filename: "nexora-leads.csv",
       csv: toCsv(
-        ["Title", "Contact", "Email", "Company", "Source", "Status", "Score", "Estimated Value", "Currency", "Owner", "Created At"],
+        ["Title", "Contact", "Email", "Company", "Source", "Status", "Score", "Estimated Value", "Currency", "Tags", "Owner", "Created At"],
         results.map((r) => [
           r.title, r.contactName, r.contactEmail, r.companyName, r.source, r.status, r.score,
-          (Number(r.valueCents ?? 0) / 100).toFixed(2), r.currency, r.owner, r.createdAt,
+          (Number(r.valueCents ?? 0) / 100).toFixed(2), r.currency, r.tags, r.owner, r.createdAt,
         ]),
       ),
     };
@@ -172,21 +182,20 @@ export async function exportCsv(db: D1Database, ctx: AuthContext, type: string, 
     return {
       filename: "nexora-team-performance.csv",
       csv: toCsv(
-        ["Member", "Role", "Won Deals", "Open Deals", "Revenue (USD)"],
+        ["Member", "Role", "Won Deals", "Open Deals", `Revenue (${ctx.defaultCurrency})`],
         dash.repPerformance.map((r) => [r.name, r.role, r.wonDeals, r.openDeals, (r.revenueCents / 100).toFixed(2)]),
       ),
     };
   }
-  // Default: deals
   const { results } = await db
     .prepare(
       `SELECT d.title, co.name AS company, s.name AS stage, d.status, d.amount_cents AS amountCents,
-              d.currency, d.expected_close_date AS closeDate, p.full_name AS owner, d.created_at AS createdAt, d.closed_at AS closedAt
+              d.currency, d.lost_reason AS lostReason, d.tags, d.expected_close_date AS closeDate, p.full_name AS owner, d.created_at AS createdAt, d.closed_at AS closedAt
          FROM deals d
          JOIN pipeline_stages s ON s.id = d.stage_id
          LEFT JOIN companies co ON co.id = d.company_id
          LEFT JOIN profiles p ON p.id = d.owner_id
-        WHERE d.organization_id = ? ${cutoff ? "AND d.created_at >= ?" : ""}
+        WHERE d.organization_id = ? AND d.deleted_at IS NULL ${cutoff ? "AND d.created_at >= ?" : ""}
         ORDER BY d.created_at DESC`,
     )
     .bind(...(cutoff ? [ctx.organizationId, cutoff] : [ctx.organizationId]))
@@ -194,10 +203,10 @@ export async function exportCsv(db: D1Database, ctx: AuthContext, type: string, 
   return {
     filename: "nexora-deals.csv",
     csv: toCsv(
-      ["Title", "Company", "Stage", "Status", "Amount", "Currency", "Expected Close", "Owner", "Created At", "Closed At"],
+      ["Title", "Company", "Stage", "Status", "Amount", "Currency", "Lost Reason", "Tags", "Expected Close", "Owner", "Created At", "Closed At"],
       results.map((r) => [
         r.title, r.company, r.stage, r.status, (Number(r.amountCents ?? 0) / 100).toFixed(2),
-        r.currency, r.closeDate, r.owner, r.createdAt, r.closedAt,
+        r.currency, r.lostReason, r.tags, r.closeDate, r.owner, r.createdAt, r.closedAt,
       ]),
     ),
   };

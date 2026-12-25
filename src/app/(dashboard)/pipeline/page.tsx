@@ -6,6 +6,8 @@ import { Calendar, ChevronDown, ChevronRight, LayoutGrid, List, Plus, Search, Tr
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency, weightedCents } from "@/lib/utils/currency";
 import { cn } from "@/lib/utils";
+import { LOST_REASONS } from "@/types";
+import { useOrgConfig } from "@/components/providers/org-config";
 import { Badge, Button, Card, Input, Label, Modal, PageHeader, Select, Skeleton } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 
@@ -40,6 +42,7 @@ interface BoardData {
 
 export default function PipelinePage() {
   const { toast } = useToast();
+  const { defaultCurrency } = useOrgConfig();
   const [board, setBoard] = useState<BoardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [pipelineId, setPipelineId] = useState("");
@@ -52,6 +55,8 @@ export default function PipelinePage() {
   const [collapsedStages, setCollapsedStages] = useState<Record<string, boolean>>({});
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropStageId, setDropStageId] = useState<string | null>(null);
+  const [lostPrompt, setLostPrompt] = useState<{ dealId: string; stageId: string; dealTitle: string } | null>(null);
+  const [lostReason, setLostReason] = useState<string>(LOST_REASONS[0]);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [newDeal, setNewDeal] = useState({ title: "", amount: "0", stageId: "", expectedCloseDate: "" });
@@ -80,12 +85,19 @@ export default function PipelinePage() {
     return () => clearTimeout(t);
   }, [load]);
 
-  const moveDeal = async (dealId: string, targetStageId: string) => {
+  const moveDeal = async (dealId: string, targetStageId: string, reason?: string | null) => {
     if (!board) return;
     const prev = board;
     const deal = board.deals.find((d) => d.id === dealId);
     const stage = board.stages.find((s) => s.id === targetStageId);
     if (!deal || !stage || deal.stageId === targetStageId) return;
+
+    // Prompt for lost reason when transitioning an open/won deal into a lost stage
+    if (stage.stageType === "lost" && reason === undefined) {
+      setLostReason(LOST_REASONS[0]);
+      setLostPrompt({ dealId, stageId: targetStageId, dealTitle: deal.title });
+      return;
+    }
 
     // Optimistic update
     const nextStatus = stage.stageType === "won" ? "won" : stage.stageType === "lost" ? "lost" : "open";
@@ -97,7 +109,7 @@ export default function PipelinePage() {
     try {
       await apiFetch(`/api/deals/${dealId}/stage`, {
         method: "PATCH",
-        body: JSON.stringify({ stageId: targetStageId }),
+        body: JSON.stringify({ stageId: targetStageId, lostReason: reason || null }),
       });
       toast(`Moved "${deal.title}" to ${stage.name}`, "success");
       load();
@@ -117,7 +129,7 @@ export default function PipelinePage() {
         body: JSON.stringify({
           title: newDeal.title,
           amount: newDeal.amount,
-          currency: "USD",
+          currency: defaultCurrency || "USD",
           pipelineId: board.activePipeline.id,
           stageId: newDeal.stageId || board.stages[0]?.id,
           expectedCloseDate: newDeal.expectedCloseDate || null,
@@ -201,15 +213,15 @@ export default function PipelinePage() {
           </Card>
           <Card className="p-3.5">
             <p className="text-[11px] font-medium text-[var(--muted-fg)]">Open Pipeline Value</p>
-            <p className="text-lg font-bold tabular-nums">{formatCurrency(board.summary.openValueCents)}</p>
+            <p className="text-lg font-bold tabular-nums">{formatCurrency(board.summary.openValueCents, defaultCurrency)}</p>
           </Card>
           <Card className="p-3.5">
             <p className="text-[11px] font-medium text-[var(--muted-fg)]">Weighted Forecast</p>
-            <p className="text-lg font-bold tabular-nums text-[var(--primary)]">{formatCurrency(board.summary.weightedValueCents)}</p>
+            <p className="text-lg font-bold tabular-nums text-[var(--primary)]">{formatCurrency(board.summary.weightedValueCents, defaultCurrency)}</p>
           </Card>
           <Card className="p-3.5">
             <p className="text-[11px] font-medium text-[var(--muted-fg)]">Closed Won Value</p>
-            <p className="text-lg font-bold tabular-nums text-[var(--success)]">{formatCurrency(board.summary.wonValueCents)}</p>
+            <p className="text-lg font-bold tabular-nums text-[var(--success)]">{formatCurrency(board.summary.wonValueCents, defaultCurrency)}</p>
           </Card>
         </div>
       )}
@@ -542,6 +554,30 @@ export default function PipelinePage() {
           )}
         </div>
       )}
+
+      <Modal open={!!lostPrompt} onClose={() => setLostPrompt(null)} title="Mark deal as Lost" description="Recording a lost reason powers your Win/Loss analytics.">
+        {lostPrompt && (
+          <div className="space-y-3">
+            <p className="text-xs text-[var(--muted-fg)]">Why was <strong>{lostPrompt.dealTitle}</strong> lost?</p>
+            <Select value={lostReason} onChange={(e) => setLostReason(e.target.value)} aria-label="Lost reason">
+              {LOST_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+            </Select>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setLostPrompt(null)}>Cancel</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  const p = lostPrompt;
+                  setLostPrompt(null);
+                  moveDeal(p.dealId, p.stageId, lostReason);
+                }}
+              >
+                Confirm Lost
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Add deal to pipeline">
         <form onSubmit={handleCreate} className="space-y-3">

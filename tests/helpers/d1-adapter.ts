@@ -1,15 +1,20 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 /**
  * Lightweight in-memory D1Database adapter backed by Node 24's built-in `node:sqlite`.
- * Enforces real foreign keys, composite unique constraints, CHECK constraints, and triggers.
+ * Executes all numbered SQL migrations in sorted order and enforces real constraints & triggers.
  */
 export function createTestD1(): D1Database {
   const sqlite = new DatabaseSync(":memory:");
-  const schema = readFileSync(resolve("migrations/0001_initial_schema.sql"), "utf8");
-  sqlite.exec(schema);
+  const migrationsDir = resolve("migrations");
+  const files = readdirSync(migrationsDir)
+    .filter((f) => /^\d+.*\.sql$/.test(f))
+    .sort();
+  for (const file of files) {
+    sqlite.exec(readFileSync(resolve(migrationsDir, file), "utf8"));
+  }
   sqlite.exec("PRAGMA foreign_keys = ON;");
 
   const makeStmt = (sql: string, bound: unknown[] = []): any => ({

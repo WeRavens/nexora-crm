@@ -3,6 +3,7 @@ import { requirePageContext } from "@/lib/api/route";
 import { getDb } from "@/lib/db/client";
 import { listMemberships } from "@/lib/auth/session";
 import { AppShell } from "@/components/layout/app-shell";
+import { OrgConfigProvider } from "@/components/providers/org-config";
 
 export const dynamic = "force-dynamic";
 
@@ -18,13 +19,22 @@ export default async function DashboardLayout({ children }: { children: React.Re
   ]);
 
   return (
-    <AppShell
-      user={{ id: ctx.userId, email: ctx.email, fullName: ctx.fullName }}
-      activeOrg={{ id: ctx.organizationId, name: ctx.organizationName, role: ctx.role }}
-      memberships={memberships}
-      unreadCount={unreadRow?.c ?? 0}
+    <OrgConfigProvider
+      value={{
+        organizationId: ctx.organizationId,
+        organizationName: ctx.organizationName,
+        defaultCurrency: ctx.defaultCurrency,
+        role: ctx.role,
+      }}
     >
-      {children}
-    </AppShell>
+      <AppShell
+        user={{ id: ctx.userId, email: ctx.email, fullName: ctx.fullName }}
+        activeOrg={{ id: ctx.organizationId, name: ctx.organizationName, role: ctx.role }}
+        memberships={memberships}
+        unreadCount={unreadRow?.c ?? 0}
+      >
+        {children}
+      </AppShell>
+    </OrgConfigProvider>
   );
 }

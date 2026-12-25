@@ -2,11 +2,12 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Users, Plus, Search, Pencil, Trash2 } from "lucide-react";
+import { Users, Plus, Search, Pencil, Trash2, Upload } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { Button, ConfirmDialog, EmptyState, FieldError, Input, Label, Modal, PageHeader, Select, Textarea } from "@/components/ui";
 import { DataTable } from "@/components/shared/data-table";
+import { CsvImportModal } from "@/components/shared/csv-import-modal";
 import { useToast } from "@/components/ui/toast";
 
 interface Contact {
@@ -47,6 +48,7 @@ export default function ContactsPage() {
   const [saving, setSaving] = useState(false);
   const [delTarget, setDelTarget] = useState<Contact | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -190,10 +192,16 @@ export default function ContactsPage() {
         title="Contacts"
         description="People directory with duplicate email protection per organization."
         actions={
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" />
-            New contact
-          </Button>
+          <>
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4" />
+              Import CSV
+            </Button>
+            <Button onClick={openCreate}>
+              <Plus className="h-4 w-4" />
+              New contact
+            </Button>
+          </>
         }
       />
 
@@ -335,6 +343,7 @@ export default function ContactsPage() {
         title="Delete contact"
         description={`Delete "${delTarget?.firstName} ${delTarget?.lastName}"? Contacts linked to deals or leads cannot be deleted.`}
       />
+      <CsvImportModal open={importOpen} onClose={() => setImportOpen(false)} entity="contacts" onImported={load} />
     </div>
   );
 }

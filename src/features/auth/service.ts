@@ -2,10 +2,9 @@ import { hashPassword, newId, randomToken, sha256Hex, verifyPassword } from "@/l
 import { auditStmt } from "@/lib/audit/logger";
 import { badRequest, conflict, forbidden, notFound, unauthorized } from "@/lib/errors/app-error";
 import { slugify } from "@/lib/utils";
-import { DEFAULT_PIPELINE_STAGES, type AuthContext } from "@/types";
+import { DEFAULT_PIPELINE_STAGES, type AuthContext, type RepVisibility } from "@/types";
 import type { Identity } from "@/lib/auth/session";
 
-// A valid hash used to equalise timing when the account does not exist.
 const DUMMY_HASH = "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 export async function registerUser(db: D1Database, input: { fullName: string; email: string; password: string }) {
@@ -27,6 +26,23 @@ export async function authenticate(db: D1Database, email: string, password: stri
   const valid = await verifyPassword(password, row?.hash ?? DUMMY_HASH);
   if (!row || !valid) throw unauthorized("Incorrect email or password.");
   return row.id;
+}
+
+export async function changePassword(
+  db: D1Database,
+  userId: string,
+  currentSessionId: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const row = await db.prepare("SELECT password_hash AS hash FROM users WHERE id = ?").bind(userId).first<{ hash: string }>();
+  if (!row || !(await verifyPassword(currentPassword, row.hash))) {
+    throw badRequest("Current password is incorrect.", { currentPassword: "Incorrect password" });
+  }
+  await db.batch([
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(newPassword), userId),
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND id <> ?").bind(userId, currentSessionId),
+  ]);
 }
 
 export async function requestPasswordReset(db: D1Database, email: string): Promise<{ token: string } | null> {
@@ -55,10 +71,6 @@ export async function resetPassword(db: D1Database, token: string, password: str
   ]);
 }
 
-/**
- * Creates the organization, owner membership, default pipeline and stages in ONE atomic batch.
- * Idempotent for retries: if this user already owns an organization with the same name, it is returned.
- */
 export async function createOrganization(
   db: D1Database,
   userId: string,
@@ -98,36 +110,94 @@ export async function createOrganization(
   return { organizationId: orgId, created: true };
 }
 
-export async function getOrganization(db: D1Database, orgId: string) {
+export async function getOrganization(db: D1Database, orgId: string): Promise<{
+  id: string;
+  name: string;
+  slug: string;
+  industry: string | null;
+  website: string | null;
+  logoUrl: string | null;
+  defaultCurrency: string;
+  repVisibility: RepVisibility;
+  leadCaptureEnabled: boolean;
+  leadCaptureToken: string | null;
+  createdAt: string;
+}> {
   const org = await db
-    .prepare("SELECT id, name, slug, industry, website, logo_url AS logoUrl, created_at AS createdAt FROM organizations WHERE id = ?")
+    .prepare(
+      `SELECT id, name, slug, industry, website, logo_url AS logoUrl,
+              default_currency AS defaultCurrency, rep_visibility AS repVisibility,
+              lead_capture_enabled AS leadCaptureEnabled, lead_capture_token AS leadCaptureToken,
+              created_at AS createdAt
+         FROM organizations WHERE id = ?`,
+    )
     .bind(orgId)
-    .first();
+    .first<{
+      id: string;
+      name: string;
+      slug: string;
+      industry: string | null;
+      website: string | null;
+      logoUrl: string | null;
+      defaultCurrency: string;
+      repVisibility: RepVisibility;
+      leadCaptureEnabled: number;
+      leadCaptureToken: string | null;
+      createdAt: string;
+    }>();
   if (!org) throw notFound("Organization not found.");
-  return org;
+  return { ...org, leadCaptureEnabled: org.leadCaptureEnabled === 1 };
 }
 
 export async function updateOrganization(
   db: D1Database,
   ctx: AuthContext,
-  input: { name?: string; industry?: string | null; website?: string | null },
+  input: {
+    name?: string;
+    industry?: string | null;
+    website?: string | null;
+    defaultCurrency?: string;
+    repVisibility?: RepVisibility;
+    leadCaptureEnabled?: boolean;
+  },
 ) {
-  const current = (await getOrganization(db, ctx.organizationId)) as { name: string; industry: string | null; website: string | null };
+  const current = (await getOrganization(db, ctx.organizationId)) as {
+    name: string;
+    industry: string | null;
+    website: string | null;
+    defaultCurrency: string;
+    repVisibility: RepVisibility;
+    leadCaptureEnabled: boolean;
+    leadCaptureToken: string | null;
+  };
+  let captureToken = current.leadCaptureToken;
+  if (input.leadCaptureEnabled && !captureToken) {
+    captureToken = randomToken().slice(0, 24);
+  }
   await db.batch([
     db
-      .prepare("UPDATE organizations SET name = ?, industry = ?, website = ?, updated_at = ? WHERE id = ?")
+      .prepare(
+        `UPDATE organizations
+            SET name = ?, industry = ?, website = ?, default_currency = ?, rep_visibility = ?,
+                lead_capture_enabled = ?, lead_capture_token = ?, updated_at = ?
+          WHERE id = ?`,
+      )
       .bind(
         input.name ?? current.name,
         input.industry === undefined ? current.industry : input.industry,
         input.website === undefined ? current.website : input.website,
+        input.defaultCurrency ?? current.defaultCurrency,
+        input.repVisibility ?? current.repVisibility,
+        (input.leadCaptureEnabled ?? current.leadCaptureEnabled) ? 1 : 0,
+        captureToken,
         new Date().toISOString(),
         ctx.organizationId,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "organization.updated", "organization", ctx.organizationId),
   ]);
+  return { leadCaptureToken: captureToken };
 }
 
-/** Owner-only. Requires the exact organization name to be typed as confirmation. */
 export async function deleteOrganization(db: D1Database, ctx: AuthContext, confirmName: string) {
   if (ctx.role !== "owner") throw forbidden();
   const org = (await getOrganization(db, ctx.organizationId)) as { name: string };

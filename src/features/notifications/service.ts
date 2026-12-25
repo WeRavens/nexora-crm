@@ -54,16 +54,21 @@ export async function listAuditLogs(db: D1Database, ctx: AuthContext, page: numb
 export async function globalSearch(db: D1Database, ctx: AuthContext, q: string) {
   const p = likePattern(q.trim());
   if (!q.trim()) return { companies: [], contacts: [], leads: [], deals: [] };
+  const ownOnly = ctx.role === "sales_rep" && ctx.repVisibility === "own";
+  const ownerClause = ownOnly ? "AND owner_id = ?" : "";
+  const args = ownOnly ? [ctx.organizationId, p, ctx.userId] : [ctx.organizationId, p];
+  const contactArgs = ownOnly ? [ctx.organizationId, p, p, p, ctx.userId] : [ctx.organizationId, p, p, p];
+
   const [companies, contacts, leads, deals] = await Promise.all([
-    db.prepare("SELECT id, name, industry FROM companies WHERE organization_id = ? AND name LIKE ? ESCAPE '\\' LIMIT 5").bind(ctx.organizationId, p).all(),
+    db.prepare("SELECT id, name, industry FROM companies WHERE organization_id = ? AND deleted_at IS NULL AND name LIKE ? ESCAPE '\\' LIMIT 5").bind(ctx.organizationId, p).all(),
     db
       .prepare(
-        "SELECT id, first_name || ' ' || last_name AS name, email FROM contacts WHERE organization_id = ? AND (first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\') LIMIT 5",
+        `SELECT id, first_name || ' ' || last_name AS name, email FROM contacts WHERE organization_id = ? AND deleted_at IS NULL AND (first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\') ${ownerClause} LIMIT 5`,
       )
-      .bind(ctx.organizationId, p, p, p)
+      .bind(...contactArgs)
       .all(),
-    db.prepare("SELECT id, title, status FROM leads WHERE organization_id = ? AND title LIKE ? ESCAPE '\\' LIMIT 5").bind(ctx.organizationId, p).all(),
-    db.prepare("SELECT id, title, status, amount_cents AS amountCents, currency FROM deals WHERE organization_id = ? AND title LIKE ? ESCAPE '\\' LIMIT 5").bind(ctx.organizationId, p).all(),
+    db.prepare(`SELECT id, title, status FROM leads WHERE organization_id = ? AND deleted_at IS NULL AND title LIKE ? ESCAPE '\\' ${ownerClause} LIMIT 5`).bind(...args).all(),
+    db.prepare(`SELECT id, title, status, amount_cents AS amountCents, currency FROM deals WHERE organization_id = ? AND deleted_at IS NULL AND title LIKE ? ESCAPE '\\' ${ownerClause} LIMIT 5`).bind(...args).all(),
   ]);
   return { companies: companies.results, contacts: contacts.results, leads: leads.results, deals: deals.results };
 }

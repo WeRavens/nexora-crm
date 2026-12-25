@@ -4,12 +4,13 @@ import { badRequest, forbidden, notFound } from "@/lib/errors/app-error";
 import { canAssignTo, requireModifyRecord } from "@/lib/permissions/rbac";
 import { weightedCents } from "@/lib/utils/currency";
 import { likePattern } from "@/lib/utils";
+import { dispatchWebhookEvent } from "@/lib/webhooks/dispatcher";
 import type { AuthContext, Paged } from "@/types";
 
 export interface DealInput {
   title: string;
   description?: string | null;
-  amount: number; // integer cents
+  amount: number;
   currency: string;
   pipelineId: string;
   stageId: string;
@@ -17,6 +18,8 @@ export interface DealInput {
   contactId?: string | null;
   ownerId?: string | null;
   expectedCloseDate?: string | null;
+  lostReason?: string | null;
+  tags?: string;
 }
 
 const SORT_COLS: Record<string, string> = {
@@ -47,11 +50,11 @@ async function validateDealRefs(
   ownerId?: string | null,
 ) {
   if (companyId) {
-    const c = await db.prepare("SELECT 1 FROM companies WHERE id = ? AND organization_id = ?").bind(companyId, ctx.organizationId).first();
+    const c = await db.prepare("SELECT 1 FROM companies WHERE id = ? AND organization_id = ? AND deleted_at IS NULL").bind(companyId, ctx.organizationId).first();
     if (!c) throw badRequest("Selected company does not belong to this organization.");
   }
   if (contactId) {
-    const c = await db.prepare("SELECT 1 FROM contacts WHERE id = ? AND organization_id = ?").bind(contactId, ctx.organizationId).first();
+    const c = await db.prepare("SELECT 1 FROM contacts WHERE id = ? AND organization_id = ? AND deleted_at IS NULL").bind(contactId, ctx.organizationId).first();
     if (!c) throw badRequest("Selected contact does not belong to this organization.");
   }
   if (ownerId) {
@@ -76,12 +79,16 @@ export async function listDeals(
     pageSize: number;
   },
 ): Promise<Paged<Record<string, unknown>>> {
-  const where: string[] = ["d.organization_id = ?"];
+  const where: string[] = ["d.organization_id = ?", "d.deleted_at IS NULL"];
   const args: unknown[] = [ctx.organizationId];
+  if (ctx.role === "sales_rep" && ctx.repVisibility === "own") {
+    where.push("d.owner_id = ?");
+    args.push(ctx.userId);
+  }
   if (opts.q) {
-    where.push("(d.title LIKE ? ESCAPE '\\' OR co.name LIKE ? ESCAPE '\\' OR ct.first_name LIKE ? ESCAPE '\\' OR ct.last_name LIKE ? ESCAPE '\\')");
+    where.push("(d.title LIKE ? ESCAPE '\\' OR co.name LIKE ? ESCAPE '\\' OR ct.first_name LIKE ? ESCAPE '\\' OR ct.last_name LIKE ? ESCAPE '\\' OR d.tags LIKE ? ESCAPE '\\')");
     const p = likePattern(opts.q);
-    args.push(p, p, p, p);
+    args.push(p, p, p, p, p);
   }
   if (opts.status) {
     where.push("d.status = ?");
@@ -117,6 +124,7 @@ export async function listDeals(
     db
       .prepare(
         `SELECT d.id, d.title, d.description, d.amount_cents AS amountCents, d.currency, d.status,
+                d.lost_reason AS lostReason, d.tags,
                 d.expected_close_date AS expectedCloseDate, d.pipeline_id AS pipelineId, d.stage_id AS stageId,
                 s.name AS stageName, s.probability AS probability, s.stage_type AS stageType,
                 pl.name AS pipelineName, d.company_id AS companyId, co.name AS companyName,
@@ -163,16 +171,20 @@ export async function getBoardData(
     .bind(activePipeline.id, ctx.organizationId)
     .all<{ id: string; name: string; position: number; probability: number; stageType: "open" | "won" | "lost" }>();
 
-  const where: string[] = ["d.organization_id = ?", "d.pipeline_id = ?"];
+  const where: string[] = ["d.organization_id = ?", "d.pipeline_id = ?", "d.deleted_at IS NULL"];
   const args: unknown[] = [ctx.organizationId, activePipeline.id];
+  if (ctx.role === "sales_rep" && ctx.repVisibility === "own") {
+    where.push("d.owner_id = ?");
+    args.push(ctx.userId);
+  }
   if (opts.ownerId) {
     where.push("d.owner_id = ?");
     args.push(opts.ownerId);
   }
   if (opts.q) {
-    where.push("(d.title LIKE ? ESCAPE '\\' OR co.name LIKE ? ESCAPE '\\')");
+    where.push("(d.title LIKE ? ESCAPE '\\' OR co.name LIKE ? ESCAPE '\\' OR d.tags LIKE ? ESCAPE '\\')");
     const p = likePattern(opts.q);
-    args.push(p, p);
+    args.push(p, p, p);
   }
   if (opts.closeFrom) {
     where.push("d.expected_close_date >= ?");
@@ -185,7 +197,7 @@ export async function getBoardData(
 
   const dealsRes = await db
     .prepare(
-      `SELECT d.id, d.title, d.amount_cents AS amountCents, d.currency, d.status,
+      `SELECT d.id, d.title, d.amount_cents AS amountCents, d.currency, d.status, d.lost_reason AS lostReason, d.tags,
               d.expected_close_date AS expectedCloseDate, d.stage_id AS stageId,
               d.company_id AS companyId, co.name AS companyName,
               d.owner_id AS ownerId, p.full_name AS ownerName
@@ -198,6 +210,7 @@ export async function getBoardData(
     .bind(...args)
     .all<{
       id: string; title: string; amountCents: number; currency: string; status: string;
+      lostReason: string | null; tags: string;
       expectedCloseDate: string | null; stageId: string; companyId: string | null;
       companyName: string | null; ownerId: string | null; ownerName: string | null;
     }>();
@@ -231,6 +244,7 @@ export async function getDealById(db: D1Database, ctx: AuthContext, id: string) 
   const deal = await db
     .prepare(
       `SELECT d.id, d.title, d.description, d.amount_cents AS amountCents, d.currency, d.status,
+              d.lost_reason AS lostReason, d.tags,
               d.expected_close_date AS expectedCloseDate, d.pipeline_id AS pipelineId, pl.name AS pipelineName,
               d.stage_id AS stageId, s.name AS stageName, s.probability AS probability, s.stage_type AS stageType,
               d.company_id AS companyId, co.name AS companyName,
@@ -243,11 +257,14 @@ export async function getDealById(db: D1Database, ctx: AuthContext, id: string) 
          LEFT JOIN companies co ON co.id = d.company_id
          LEFT JOIN contacts ct ON ct.id = d.contact_id
          LEFT JOIN profiles p ON p.id = d.owner_id
-        WHERE d.id = ? AND d.organization_id = ?`,
+        WHERE d.id = ? AND d.organization_id = ? AND d.deleted_at IS NULL`,
     )
     .bind(id, ctx.organizationId)
-    .first<{ pipelineId: string; [k: string]: unknown }>();
+    .first<{ pipelineId: string; ownerId: string | null; [k: string]: unknown }>();
   if (!deal) throw notFound("Deal not found.");
+  if (ctx.role === "sales_rep" && ctx.repVisibility === "own" && deal.ownerId !== ctx.userId) {
+    throw notFound("Deal not found.");
+  }
 
   const [stages, activities] = await Promise.all([
     db
@@ -262,7 +279,7 @@ export async function getDealById(db: D1Database, ctx: AuthContext, id: string) 
         `SELECT a.id, a.type, a.subject, a.description, a.status, a.priority, a.due_at AS dueAt, a.created_at AS createdAt,
                 p.full_name AS assigneeName
            FROM activities a LEFT JOIN profiles p ON p.id = a.assigned_to
-          WHERE a.deal_id = ? AND a.organization_id = ? ORDER BY a.created_at DESC LIMIT 50`,
+          WHERE a.deal_id = ? AND a.organization_id = ? AND a.deleted_at IS NULL ORDER BY a.created_at DESC LIMIT 50`,
       )
       .bind(id, ctx.organizationId)
       .all(),
@@ -283,26 +300,14 @@ export async function createDeal(db: D1Database, ctx: AuthContext, input: DealIn
     db
       .prepare(
         `INSERT INTO deals (id, organization_id, pipeline_id, stage_id, company_id, contact_id, title, description,
-                            amount_cents, currency, expected_close_date, status, owner_id, created_at, updated_at, closed_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                            amount_cents, currency, expected_close_date, status, lost_reason, tags, owner_id, created_at, updated_at, closed_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .bind(
-        id,
-        ctx.organizationId,
-        input.pipelineId,
-        input.stageId,
-        input.companyId ?? null,
-        input.contactId ?? null,
-        input.title,
-        input.description ?? null,
-        input.amount,
-        input.currency,
-        input.expectedCloseDate ?? null,
-        status,
-        ownerId,
-        now,
-        now,
-        status === "open" ? null : now,
+        id, ctx.organizationId, input.pipelineId, input.stageId, input.companyId ?? null, input.contactId ?? null,
+        input.title, input.description ?? null, input.amount, input.currency, input.expectedCloseDate ?? null,
+        status, status === "lost" ? input.lostReason ?? null : null, input.tags ?? "",
+        ownerId, now, now, status === "open" ? null : now,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "deal.created", "deal", id, { title: input.title, amountCents: input.amount }),
   ]);
@@ -311,7 +316,7 @@ export async function createDeal(db: D1Database, ctx: AuthContext, input: DealIn
 
 export async function updateDeal(db: D1Database, ctx: AuthContext, id: string, input: DealInput) {
   const existing = await db
-    .prepare("SELECT owner_id AS ownerId, status, closed_at AS closedAt FROM deals WHERE id = ? AND organization_id = ?")
+    .prepare("SELECT owner_id AS ownerId, status, closed_at AS closedAt FROM deals WHERE id = ? AND organization_id = ? AND deleted_at IS NULL")
     .bind(id, ctx.organizationId)
     .first<{ ownerId: string | null; status: string; closedAt: string | null }>();
   if (!existing) throw notFound("Deal not found.");
@@ -329,38 +334,34 @@ export async function updateDeal(db: D1Database, ctx: AuthContext, id: string, i
       .prepare(
         `UPDATE deals
             SET pipeline_id = ?, stage_id = ?, company_id = ?, contact_id = ?, title = ?, description = ?,
-                amount_cents = ?, currency = ?, expected_close_date = ?, status = ?, owner_id = ?, updated_at = ?, closed_at = ?
-          WHERE id = ? AND organization_id = ?`,
+                amount_cents = ?, currency = ?, expected_close_date = ?, status = ?, lost_reason = ?, tags = ?,
+                owner_id = ?, updated_at = ?, closed_at = ?
+          WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
       )
       .bind(
-        input.pipelineId,
-        input.stageId,
-        input.companyId ?? null,
-        input.contactId ?? null,
-        input.title,
-        input.description ?? null,
-        input.amount,
-        input.currency,
-        input.expectedCloseDate ?? null,
-        status,
-        ownerId,
-        now,
-        closedAt,
-        id,
-        ctx.organizationId,
+        input.pipelineId, input.stageId, input.companyId ?? null, input.contactId ?? null,
+        input.title, input.description ?? null, input.amount, input.currency, input.expectedCloseDate ?? null,
+        status, status === "lost" ? input.lostReason ?? null : null, input.tags ?? "",
+        ownerId, now, closedAt, id, ctx.organizationId,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "deal.updated", "deal", id, { amountCents: input.amount, status }),
   ]);
   return { id, status };
 }
 
-export async function moveDealStage(db: D1Database, ctx: AuthContext, dealId: string, stageId: string) {
+export async function moveDealStage(
+  db: D1Database,
+  ctx: AuthContext,
+  dealId: string,
+  stageId: string,
+  lostReason?: string | null,
+) {
   const deal = await db
     .prepare(
-      "SELECT id, title, pipeline_id AS pipelineId, stage_id AS stageId, owner_id AS ownerId, status, closed_at AS closedAt FROM deals WHERE id = ? AND organization_id = ?",
+      "SELECT id, title, amount_cents AS amountCents, currency, pipeline_id AS pipelineId, stage_id AS stageId, owner_id AS ownerId, status, closed_at AS closedAt FROM deals WHERE id = ? AND organization_id = ? AND deleted_at IS NULL",
     )
     .bind(dealId, ctx.organizationId)
-    .first<{ id: string; title: string; pipelineId: string; stageId: string; ownerId: string | null; status: string; closedAt: string | null }>();
+    .first<{ id: string; title: string; amountCents: number; currency: string; pipelineId: string; stageId: string; ownerId: string | null; status: string; closedAt: string | null }>();
   if (!deal) throw notFound("Deal not found.");
   requireModifyRecord(ctx, deal.ownerId);
 
@@ -368,16 +369,18 @@ export async function moveDealStage(db: D1Database, ctx: AuthContext, dealId: st
   const status = stage.stageType === "won" ? "won" : stage.stageType === "lost" ? "lost" : "open";
   const now = new Date().toISOString();
   const closedAt = status === "open" ? null : deal.closedAt ?? now;
+  const reasonToSave = status === "lost" ? lostReason ?? null : null;
 
   const stmts: D1PreparedStatement[] = [
     db
-      .prepare("UPDATE deals SET stage_id = ?, status = ?, closed_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?")
-      .bind(stage.id, status, closedAt, now, dealId, ctx.organizationId),
+      .prepare("UPDATE deals SET stage_id = ?, status = ?, lost_reason = ?, closed_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?")
+      .bind(stage.id, status, reasonToSave, closedAt, now, dealId, ctx.organizationId),
     auditStmt(db, ctx.organizationId, ctx.userId, "deal.stage_moved", "deal", dealId, {
       fromStageId: deal.stageId,
       toStageId: stage.id,
       toStageName: stage.name,
       status,
+      ...(reasonToSave ? { lostReason: reasonToSave } : {}),
     }),
   ];
   if (deal.ownerId && status !== deal.status && (status === "won" || status === "lost")) {
@@ -393,18 +396,33 @@ export async function moveDealStage(db: D1Database, ctx: AuthContext, dealId: st
     );
   }
   await db.batch(stmts);
-  return { id: dealId, stageId: stage.id, status, closedAt };
+  await dispatchWebhookEvent(db, ctx.organizationId, "deal.stage_moved", {
+    dealId,
+    title: deal.title,
+    stageName: stage.name,
+    status,
+    amountCents: deal.amountCents,
+    currency: deal.currency,
+  });
+  if (status === "won" && deal.status !== "won") {
+    await dispatchWebhookEvent(db, ctx.organizationId, "deal.won", { dealId, title: deal.title, amountCents: deal.amountCents, currency: deal.currency });
+  }
+  if (status === "lost" && deal.status !== "lost") {
+    await dispatchWebhookEvent(db, ctx.organizationId, "deal.lost", { dealId, title: deal.title, lostReason: reasonToSave, amountCents: deal.amountCents });
+  }
+  return { id: dealId, stageId: stage.id, status, closedAt, lostReason: reasonToSave };
 }
 
 export async function deleteDeal(db: D1Database, ctx: AuthContext, id: string) {
   const existing = await db
-    .prepare("SELECT owner_id AS ownerId, title FROM deals WHERE id = ? AND organization_id = ?")
+    .prepare("SELECT owner_id AS ownerId, title FROM deals WHERE id = ? AND organization_id = ? AND deleted_at IS NULL")
     .bind(id, ctx.organizationId)
     .first<{ ownerId: string | null; title: string }>();
   if (!existing) throw notFound("Deal not found.");
   requireModifyRecord(ctx, existing.ownerId);
+  const now = new Date().toISOString();
   await db.batch([
-    db.prepare("DELETE FROM deals WHERE id = ? AND organization_id = ?").bind(id, ctx.organizationId),
+    db.prepare("UPDATE deals SET deleted_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?").bind(now, now, id, ctx.organizationId),
     auditStmt(db, ctx.organizationId, ctx.userId, "deal.deleted", "deal", id, { title: existing.title }),
   ]);
 }

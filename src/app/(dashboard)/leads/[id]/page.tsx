@@ -8,6 +8,7 @@ import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency } from "@/lib/utils/currency";
 import { SOURCE_LABELS, type LeadSource } from "@/types";
 import { Badge, Button, Card, PageHeader, Skeleton, statusTone } from "@/components/ui";
+import { QuickActivityCard } from "@/components/shared/quick-activity-card";
 import { useToast } from "@/components/ui/toast";
 
 export default function LeadDetailPage() {
@@ -83,6 +84,8 @@ export default function LeadDetailPage() {
         {lead.contactId && <p><Link href={`/contacts/${lead.contactId}`} className="text-[var(--primary)] hover:underline">View linked contact</Link></p>}
         {lead.companyId && <p><Link href={`/companies/${lead.companyId}`} className="text-[var(--primary)] hover:underline">View linked company</Link></p>}
       </Card>
+
+      <QuickActivityCard leadId={id} onAdded={load} />
 
       <Card className="p-5">
         <h2 className="text-sm font-semibold mb-3">Activity History ({activities.length})</h2>

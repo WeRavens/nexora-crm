@@ -7,8 +7,8 @@ export const GET = authedRoute(async ({ db, ctx }) => getOrganization(db, ctx.or
 export const PATCH = authedRoute(
   async ({ req, db, ctx }) => {
     const input = updateOrgSchema.parse(await readJson(req));
-    await updateOrganization(db, ctx, input);
-    return { updated: true };
+    const res = await updateOrganization(db, ctx, input);
+    return { updated: true, ...res };
   },
   { permission: "org:update" },
 );

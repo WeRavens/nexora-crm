@@ -19,11 +19,13 @@ import {
 } from "recharts";
 import { apiFetch } from "@/lib/api/client";
 import { formatCurrency } from "@/lib/utils/currency";
+import { useOrgConfig } from "@/components/providers/org-config";
 import { Badge, Card, PageHeader, Select, Skeleton, statusTone } from "@/components/ui";
 
 const COLORS = ["#2563EB", "#0EA5E9", "#16A34A", "#D97706", "#7C3AED", "#DC2626", "#64748B"];
 
 export default function DashboardPage() {
+  const { defaultCurrency } = useOrgConfig();
   const [range, setRange] = useState("all");
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,15 +40,16 @@ export default function DashboardPage() {
   if (error) return <Card className="p-6 text-sm text-[var(--danger)]">{error}</Card>;
 
   const k = data?.kpis;
+  const curr = data?.currency || defaultCurrency || "USD";
   const leadSourceTotal = data?.leadsBySource.reduce((total: number, source: any) => total + source.count, 0) ?? 0;
   const kpiCards = k
     ? [
-        { label: "Total Revenue (Won)", value: formatCurrency(k.totalRevenueCents, "USD", { compact: true }), sub: `${k.wonDeals} won deals` },
-        { label: "Weighted Pipeline", value: formatCurrency(k.weightedPipelineCents, "USD", { compact: true }), sub: `${formatCurrency(k.openPipelineCents, "USD", { compact: true })} open` },
+        { label: "Total Revenue (Won)", value: formatCurrency(k.totalRevenueCents, curr, { compact: true }), sub: `${k.wonDeals} won deals` },
+        { label: "Weighted Pipeline", value: formatCurrency(k.weightedPipelineCents, curr, { compact: true }), sub: `${formatCurrency(k.openPipelineCents, curr, { compact: true })} open` },
         { label: "Active Deals", value: String(k.activeDeals), sub: `${k.totalDeals} total deals` },
         { label: "Total Leads", value: String(k.totalLeads), sub: `${k.convertedLeads} converted` },
         { label: "Conversion Rate", value: `${k.conversionRatePct}%`, sub: "Leads → Deals" },
-        { label: "Average Deal Value", value: formatCurrency(k.avgDealValueCents, "USD", { compact: true }), sub: `Win rate ${k.winRatePct}%` },
+        { label: "Average Deal Value", value: formatCurrency(k.avgDealValueCents, curr, { compact: true }), sub: `Win rate ${k.winRatePct}%` },
       ]
     : [];
 

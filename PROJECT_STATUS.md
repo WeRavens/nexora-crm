@@ -1,30 +1,23 @@
 # NEXORA CRM — Project Status
 
-**Last Updated:** 2026-12-23
-**Current Phase:** Complete — All Definition of Done criteria verified
+**Last Updated:** 2026-12-25
+**Current Phase:** Complete (Production Hardened + Rp 0 SaaS Upgrade Suite)
 
 ## Completed
-- Phase 1: Project initialized (`vinext` + `@cloudflare/vite-plugin` + Tailwind v4 + TypeScript strict)
-- Phase 2: Cloudflare D1 `nexora-crm-db` provisioned, schema `migrations/0001_initial_schema.sql` (16 tables, composite multi-tenant FKs, append-only `audit_logs` triggers) & `migrations/seed.sql` applied locally & remotely
-- Phase 3: Auth, Onboarding, Invitations, CSRF/rate-limiting guards, App Shell (collapsible sidebar, breadcrumbs, global search `Ctrl+K`, notifications, org switcher, dark/light theme toggle, mobile drawer)
-- Phase 4: Companies, Contacts, Leads (with atomic idempotent conversion)
-- Phase 5: Deals & Sales Pipeline Kanban (persistent drag-and-drop + accessible stage dropdown)
-- Phase 6: Activities, Team Management, Notifications, Settings & Audit Log
-- Phase 7: Executive Dashboard & Reports/Analytics (Recharts, integer-cents KPIs, formula-safe CSV exports)
-- Phase 8: Automated Testing Complete
+- Phase 1–2: `vinext` + React 19 + Tailwind v4 + Cloudflare Workers + D1 (`nexora-crm-db`), migrations `0001_initial_schema.sql` & `0002_production_upgrades.sql` applied locally & remotely
+- Phase 3: Auth, Onboarding, Invitations (Cloudflare Email Sending), uniform non-leaking `forgot-password`, HTTP security headers, Change Password & Active Sessions manager, Legal pages (`/privacy`, `/terms`)
+- Phase 4: Companies, Contacts, Leads (atomic idempotent conversion), CSV Import (RFC 4180 + duplicate skip), Bulk Actions, Tags, Soft Delete + Trash/Restore/Purge
+- Phase 5: Deals & responsive Sales Pipeline (zero horizontal scroll, Active/Closed/All tabs, Grouped List view, floating Won/Lost drop bar, Lost Reason capture & analytics), full Pipeline & Stage management (create, edit, reorder, set default, delete with deal migration)
+- Phase 6: Activities (create/edit/assign/link to all entities), Team Management, Settings (Profile, Security, Organization Currency & Rep Visibility Policy, Pipelines, Integrations, Audit Log)
+- Phase 7: Executive Dashboard & Reports/Analytics (org default currency `IDR`/`USD`/etc., Lost Deal Reasons breakdown, formula-safe CSV exports)
+- Phase 8: Integrations — Public Lead Capture Form (`/forms/[token]`, embeddable iframe) + SSRF-safe HMAC-signed Outbound Webhooks
+- Automated Verification:
   - `npm run typecheck`: 0 errors
   - `npm run lint`: 0 errors, 0 warnings
-  - `npm run test`: 8/8 files, 24/24 unit & integration tests passing
-  - `npm run test:e2e`: 7/7 Playwright Chromium E2E journeys passing (39.5s)
-  - `npm run build`: clean production build
-- Phase 9: Deployed live to **https://nexora.weravens.com** (Version `82cfb301-66eb-4359-a3e5-8fa590e82cdb`), `/api/health` returning `200 {"status":"ok","db":true}`, all 12 routes verified in live browser + 5 screenshots saved in `public/screenshots/`
-- Phase 10: Public GitHub repository **https://github.com/WeRavens/nexora-crm** with green GitHub Actions CI (`README.md`, `docs/*`, `AI_USAGE.md`, `SECURITY.md`, `KNOWN_LIMITATIONS.md`, `PROJECT_STATUS.md`)
-
-## Failed Tests / Known Bugs
-- None.
-
-## External Dependencies / Notes
-- See `KNOWN_LIMITATIONS.md` for SMTP, Supabase/D1 adaptation, and E2E CI notes.
+  - `npm run test`: 9/9 files, 32/32 tests passing
+  - `npm run build`: complete
+  - GitHub Actions CI: includes typecheck, lint, Vitest, build, and Playwright E2E job
 
 ## Deployment Status
-- **Live:** https://nexora.weravens.com (Cloudflare Workers + D1)
+- **Live:** https://nexora.weravens.com (Version `c7619c32-184d-4d22-ac16-9432faa98413`)
+- **Repository:** https://github.com/WeRavens/nexora-crm

@@ -7,7 +7,9 @@ import { ArrowLeft } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency, weightedCents } from "@/lib/utils/currency";
 import { cn } from "@/lib/utils";
-import { Badge, Card, PageHeader, Skeleton, statusTone } from "@/components/ui";
+import { LOST_REASONS } from "@/types";
+import { Badge, Button, Card, Modal, PageHeader, Select, Skeleton, statusTone } from "@/components/ui";
+import { QuickActivityCard } from "@/components/shared/quick-activity-card";
 import { useToast } from "@/components/ui/toast";
 
 export default function DealDetailPage() {
@@ -16,6 +18,8 @@ export default function DealDetailPage() {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
+  const [lostPrompt, setLostPrompt] = useState<string | null>(null);
+  const [lostReason, setLostReason] = useState<string>(LOST_REASONS[0]);
 
   const load = useCallback(() => {
     apiFetch(`/api/deals/${id}`)
@@ -27,10 +31,16 @@ export default function DealDetailPage() {
     load();
   }, [load]);
 
-  const moveStage = async (stageId: string) => {
+  const moveStage = async (stageId: string, reason?: string) => {
+    const target = data?.stages?.find((s: any) => s.id === stageId);
+    if (target?.stageType === "lost" && reason === undefined) {
+      setLostReason(LOST_REASONS[0]);
+      setLostPrompt(stageId);
+      return;
+    }
     setMoving(true);
     try {
-      await apiFetch(`/api/deals/${id}/stage`, { method: "PATCH", body: JSON.stringify({ stageId }) });
+      await apiFetch(`/api/deals/${id}/stage`, { method: "PATCH", body: JSON.stringify({ stageId, lostReason: reason ?? null }) });
       toast("Deal stage updated", "success");
       load();
     } catch (e) {
@@ -95,8 +105,12 @@ export default function DealDetailPage() {
         <p>Company: {deal.companyId ? <Link href={`/companies/${deal.companyId}`} className="text-[var(--primary)] hover:underline">{deal.companyName}</Link> : "—"}</p>
         <p>Contact: {deal.contactId ? <Link href={`/contacts/${deal.contactId}`} className="text-[var(--primary)] hover:underline">{deal.contactName}</Link> : "—"}</p>
         {deal.leadId && <p>Source Lead: <Link href={`/leads/${deal.leadId}`} className="text-[var(--primary)] hover:underline">View original lead</Link></p>}
+        {deal.lostReason && <p>Lost Reason: <Badge tone="danger">{deal.lostReason}</Badge></p>}
+        {deal.tags && <p>Tags: <span className="font-medium">{deal.tags}</span></p>}
         {deal.description && <p className="text-[var(--muted-fg)] pt-2 border-t border-[var(--border)]">{deal.description}</p>}
       </Card>
+
+      <QuickActivityCard dealId={id} companyId={deal.companyId ?? undefined} contactId={deal.contactId ?? undefined} onAdded={load} />
 
       <Card className="p-5">
         <h2 className="text-sm font-semibold mb-3">Activity Timeline ({activities.length})</h2>
@@ -114,6 +128,18 @@ export default function DealDetailPage() {
           </div>
         )}
       </Card>
+
+      <Modal open={!!lostPrompt} onClose={() => setLostPrompt(null)} title="Mark deal as Lost">
+        <div className="space-y-3">
+          <Select value={lostReason} onChange={(e) => setLostReason(e.target.value)} aria-label="Lost reason">
+            {LOST_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+          </Select>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setLostPrompt(null)}>Cancel</Button>
+            <Button variant="danger" onClick={() => { const s = lostPrompt!; setLostPrompt(null); moveStage(s, lostReason); }}>Confirm Lost</Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

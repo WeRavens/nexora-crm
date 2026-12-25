@@ -5,9 +5,11 @@ import { Download } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
 import { apiFetch, ApiError } from "@/lib/api/client";
 import { formatCurrency } from "@/lib/utils/currency";
+import { useOrgConfig } from "@/components/providers/org-config";
 import { Button, Card, PageHeader, Select, Skeleton } from "@/components/ui";
 
 export default function AnalyticsPage() {
+  const { defaultCurrency } = useOrgConfig();
   const [range, setRange] = useState("all");
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -24,6 +26,7 @@ export default function AnalyticsPage() {
   };
 
   if (error) return <Card className="p-6 text-sm text-[var(--danger)]">{error}</Card>;
+  const curr = data?.currency || defaultCurrency || "USD";
 
   return (
     <div className="space-y-5">
@@ -59,7 +62,7 @@ export default function AnalyticsPage() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <Card className="p-4">
               <p className="text-xs text-[var(--muted-fg)]">Closed Won Revenue</p>
-              <p className="text-xl font-bold tabular-nums mt-1">{formatCurrency(data.kpis.totalRevenueCents)}</p>
+              <p className="text-xl font-bold tabular-nums mt-1">{formatCurrency(data.kpis.totalRevenueCents, curr)}</p>
             </Card>
             <Card className="p-4">
               <p className="text-xs text-[var(--muted-fg)]">Win Rate</p>
@@ -67,7 +70,7 @@ export default function AnalyticsPage() {
             </Card>
             <Card className="p-4">
               <p className="text-xs text-[var(--muted-fg)]">Average Deal Value</p>
-              <p className="text-xl font-bold tabular-nums mt-1">{formatCurrency(data.kpis.avgDealValueCents)}</p>
+              <p className="text-xl font-bold tabular-nums mt-1">{formatCurrency(data.kpis.avgDealValueCents, curr)}</p>
             </Card>
             <Card className="p-4">
               <p className="text-xs text-[var(--muted-fg)]">Avg Sales Cycle</p>
@@ -129,13 +132,30 @@ export default function AnalyticsPage() {
                       <td className="py-2.5 pr-4 capitalize text-[var(--muted-fg)]">{r.role.replace("_", " ")}</td>
                       <td className="py-2.5 pr-4 text-right tabular-nums">{r.wonDeals}</td>
                       <td className="py-2.5 pr-4 text-right tabular-nums">{r.openDeals}</td>
-                      <td className="py-2.5 text-right tabular-nums font-semibold">{formatCurrency(r.revenueCents)}</td>
+                      <td className="py-2.5 text-right tabular-nums font-semibold">{formatCurrency(r.revenueCents, curr)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </Card>
+
+          {data.lostReasons?.length > 0 && (
+            <Card className="p-5">
+              <h2 className="text-sm font-semibold mb-3">Lost Deal Reasons</h2>
+              <div className="divide-y divide-[var(--border)]">
+                {data.lostReasons.map((lr: any) => (
+                  <div key={lr.reason} className="py-2 flex items-center justify-between text-xs gap-3">
+                    <span className="font-medium">{lr.reason}</span>
+                    <div className="flex items-center gap-3 tabular-nums">
+                      <span className="text-[var(--muted-fg)]">{lr.count} deal(s)</span>
+                      <span className="font-semibold text-[var(--danger)]">{formatCurrency(lr.valueCents, curr)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
 
           <Card className="p-5 text-xs space-y-1.5 text-[var(--muted-fg)]">
             <h2 className="text-sm font-semibold text-[var(--fg)] mb-2">KPI Calculation Methodology</h2>

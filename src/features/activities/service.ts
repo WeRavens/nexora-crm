@@ -28,7 +28,7 @@ async function validateActivityRefs(db: D1Database, ctx: AuthContext, input: Act
   ];
   for (const [table, id, label] of checks) {
     if (!id) continue;
-    const row = await db.prepare(`SELECT 1 FROM ${table} WHERE id = ? AND organization_id = ?`).bind(id, ctx.organizationId).first();
+    const row = await db.prepare(`SELECT 1 FROM ${table} WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`).bind(id, ctx.organizationId).first();
     if (!row) throw badRequest(`Selected ${label} does not belong to this organization.`);
   }
   if (input.assignedTo) {
@@ -54,9 +54,14 @@ export async function listActivities(
     pageSize: number;
   },
 ): Promise<Paged<Record<string, unknown>>> {
-  const where: string[] = ["a.organization_id = ?"];
+  const where: string[] = ["a.organization_id = ?", "a.deleted_at IS NULL"];
   const args: unknown[] = [ctx.organizationId];
   const nowIso = new Date().toISOString();
+
+  if (ctx.role === "sales_rep" && ctx.repVisibility === "own") {
+    where.push("(a.assigned_to = ? OR a.created_by = ?)");
+    args.push(ctx.userId, ctx.userId);
+  }
 
   if (opts.tab === "upcoming") {
     where.push("a.status = 'open' AND a.due_at IS NOT NULL AND a.due_at >= ?");
@@ -148,23 +153,9 @@ export async function createActivity(db: D1Database, ctx: AuthContext, input: Ac
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .bind(
-        id,
-        ctx.organizationId,
-        input.type,
-        input.subject,
-        input.description ?? null,
-        input.dueAt ?? null,
-        completedAt,
-        input.status,
-        input.priority,
-        input.contactId ?? null,
-        input.companyId ?? null,
-        input.leadId ?? null,
-        input.dealId ?? null,
-        assignedTo,
-        ctx.userId,
-        now,
-        now,
+        id, ctx.organizationId, input.type, input.subject, input.description ?? null, input.dueAt ?? null,
+        completedAt, input.status, input.priority, input.contactId ?? null, input.companyId ?? null,
+        input.leadId ?? null, input.dealId ?? null, assignedTo, ctx.userId, now, now,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "activity.created", "activity", id, { type: input.type, subject: input.subject }),
     ...(assignedTo && assignedTo !== ctx.userId
@@ -179,7 +170,7 @@ export async function updateActivity(db: D1Database, ctx: AuthContext, id: strin
     .prepare(
       `SELECT type, subject, description, due_at AS dueAt, status, priority, contact_id AS contactId, company_id AS companyId,
               lead_id AS leadId, deal_id AS dealId, assigned_to AS assignedTo, created_by AS createdBy, completed_at AS completedAt
-         FROM activities WHERE id = ? AND organization_id = ?`,
+         FROM activities WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
     )
     .bind(id, ctx.organizationId)
     .first<ActivityInput & { createdBy: string | null; completedAt: string | null }>();
@@ -209,24 +200,12 @@ export async function updateActivity(db: D1Database, ctx: AuthContext, id: strin
         `UPDATE activities
             SET type = ?, subject = ?, description = ?, due_at = ?, completed_at = ?, status = ?, priority = ?,
                 contact_id = ?, company_id = ?, lead_id = ?, deal_id = ?, assigned_to = ?, updated_at = ?
-          WHERE id = ? AND organization_id = ?`,
+          WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
       )
       .bind(
-        merged.type,
-        merged.subject,
-        merged.description ?? null,
-        merged.dueAt ?? null,
-        completedAt,
-        merged.status,
-        merged.priority,
-        merged.contactId ?? null,
-        merged.companyId ?? null,
-        merged.leadId ?? null,
-        merged.dealId ?? null,
-        merged.assignedTo ?? null,
-        now,
-        id,
-        ctx.organizationId,
+        merged.type, merged.subject, merged.description ?? null, merged.dueAt ?? null, completedAt,
+        merged.status, merged.priority, merged.contactId ?? null, merged.companyId ?? null,
+        merged.leadId ?? null, merged.dealId ?? null, merged.assignedTo ?? null, now, id, ctx.organizationId,
       ),
     auditStmt(db, ctx.organizationId, ctx.userId, "activity.updated", "activity", id, { status: merged.status }),
   ]);
@@ -235,13 +214,14 @@ export async function updateActivity(db: D1Database, ctx: AuthContext, id: strin
 
 export async function deleteActivity(db: D1Database, ctx: AuthContext, id: string) {
   const existing = await db
-    .prepare("SELECT assigned_to AS assignedTo, created_by AS createdBy, subject FROM activities WHERE id = ? AND organization_id = ?")
+    .prepare("SELECT assigned_to AS assignedTo, created_by AS createdBy, subject FROM activities WHERE id = ? AND organization_id = ? AND deleted_at IS NULL")
     .bind(id, ctx.organizationId)
     .first<{ assignedTo: string | null; createdBy: string | null; subject: string }>();
   if (!existing) throw notFound("Activity not found.");
   requireModifyRecord(ctx, existing.assignedTo ?? existing.createdBy);
+  const now = new Date().toISOString();
   await db.batch([
-    db.prepare("DELETE FROM activities WHERE id = ? AND organization_id = ?").bind(id, ctx.organizationId),
+    db.prepare("UPDATE activities SET deleted_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?").bind(now, now, id, ctx.organizationId),
     auditStmt(db, ctx.organizationId, ctx.userId, "activity.deleted", "activity", id, { subject: existing.subject }),
   ]);
 }

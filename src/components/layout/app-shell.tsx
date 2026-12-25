@@ -14,6 +14,7 @@ import {
   BarChart3,
   ShieldCheck,
   Settings,
+  Trash2,
   Search,
   Bell,
   Sun,
@@ -53,6 +54,7 @@ const NAV_ITEMS = [
   { href: "/activities", label: "Activities", icon: CheckSquare, perm: null },
   { href: "/analytics", label: "Reports & Analytics", icon: BarChart3, perm: "reports:view" as const },
   { href: "/team", label: "Team Members", icon: ShieldCheck, perm: "team:view" as const },
+  { href: "/trash", label: "Trash", icon: Trash2, perm: "records:delete_any" as const },
   { href: "/settings", label: "Settings", icon: Settings, perm: null },
 ];
 

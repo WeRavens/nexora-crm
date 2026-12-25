@@ -16,6 +16,30 @@ export const DEAL_STATUSES = ["open", "won", "lost"] as const;
 export type DealStatus = (typeof DEAL_STATUSES)[number];
 export const STAGE_TYPES = ["open", "won", "lost"] as const;
 
+export const SUPPORTED_CURRENCIES = ["USD", "IDR", "SGD", "MYR", "EUR", "GBP", "AUD", "JPY"] as const;
+export type CurrencyCode = (typeof SUPPORTED_CURRENCIES)[number];
+
+export const LOST_REASONS = [
+  "Price too high",
+  "Chose competitor",
+  "No budget / timing",
+  "Missing required feature",
+  "No response / ghosted",
+  "Other",
+] as const;
+
+export const WEBHOOK_EVENTS = [
+  "lead.created",
+  "lead.converted",
+  "deal.stage_moved",
+  "deal.won",
+  "deal.lost",
+] as const;
+export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
+
+export const REP_VISIBILITY_MODES = ["all", "own"] as const;
+export type RepVisibility = (typeof REP_VISIBILITY_MODES)[number];
+
 export const SOURCE_LABELS: Record<LeadSource, string> = {
   website: "Website",
   referral: "Referral",
@@ -42,6 +66,8 @@ export interface AuthContext {
   organizationId: string;
   organizationName: string;
   role: Role;
+  defaultCurrency: string;
+  repVisibility: RepVisibility;
 }
 
 export interface Paged<T> {

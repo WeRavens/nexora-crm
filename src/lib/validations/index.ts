@@ -1,6 +1,17 @@
 import { z } from "zod";
-import { ACTIVITY_PRIORITIES, ACTIVITY_STATUSES, ACTIVITY_TYPES, DEAL_STATUSES, LEAD_SOURCES, LEAD_STATUSES } from "@/types";
+import {
+  ACTIVITY_PRIORITIES,
+  ACTIVITY_STATUSES,
+  ACTIVITY_TYPES,
+  DEAL_STATUSES,
+  LEAD_SOURCES,
+  LEAD_STATUSES,
+  REP_VISIBILITY_MODES,
+  SUPPORTED_CURRENCIES,
+  WEBHOOK_EVENTS,
+} from "@/types";
 import { parseCurrencyToCents } from "@/lib/utils/currency";
+import { isSafeWebhookUrl } from "@/lib/webhooks/dispatcher";
 
 const str = (max: number) =>
   z
@@ -10,6 +21,23 @@ const str = (max: number) =>
     .optional()
     .nullable()
     .transform((v) => (v ? v : null));
+
+const tags = z
+  .string()
+  .trim()
+  .max(240)
+  .optional()
+  .nullable()
+  .transform((v) =>
+    v
+      ? v
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 10)
+          .join(", ")
+      : "",
+  );
 
 const id = z.guid("Invalid id");
 const optId = z
@@ -24,17 +52,14 @@ const optEmail = z
   .optional()
   .transform((v) => (v ? v : null));
 
-/** Dollars (string or number) → integer cents. */
-const money = z
-  .union([z.string(), z.number()])
-  .transform((v, ctx) => {
-    const cents = parseCurrencyToCents(v);
-    if (cents === null) {
-      ctx.addIssue({ code: "custom", message: "Enter a valid amount, e.g. 1500 or 1500.50" });
-      return z.NEVER;
-    }
-    return cents;
-  });
+const money = z.union([z.string(), z.number()]).transform((v, ctx) => {
+  const cents = parseCurrencyToCents(v);
+  if (cents === null) {
+    ctx.addIssue({ code: "custom", message: "Enter a valid amount, e.g. 1500 or 1500.50" });
+    return z.NEVER;
+  }
+  return cents;
+});
 
 const currency = z
   .string()
@@ -62,13 +87,21 @@ export const registerSchema = z.object({
 export const loginSchema = z.object({ email, password: z.string().min(1, "Enter your password").max(128) });
 export const forgotSchema = z.object({ email });
 export const resetSchema = z.object({ token: z.string().min(10), password: passwordSchema });
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Enter your current password"),
+  newPassword: passwordSchema,
+});
 
 export const createOrgSchema = z.object({
   name: z.string().trim().min(2, "Enter at least 2 characters").max(120),
   industry: str(80),
   website: url,
 });
-export const updateOrgSchema = createOrgSchema.partial();
+export const updateOrgSchema = createOrgSchema.partial().extend({
+  defaultCurrency: z.enum(SUPPORTED_CURRENCIES).optional(),
+  repVisibility: z.enum(REP_VISIBILITY_MODES).optional(),
+  leadCaptureEnabled: z.boolean().optional(),
+});
 export const switchOrgSchema = z.object({ organizationId: id });
 export const deleteOrgSchema = z.object({ confirmName: z.string() });
 
@@ -81,6 +114,7 @@ export const companySchema = z.object({
   city: str(80),
   country: str(80),
   description: str(2000),
+  tags,
 });
 
 export const contactSchema = z.object({
@@ -93,6 +127,7 @@ export const contactSchema = z.object({
   notes: str(4000),
   companyId: optId,
   ownerId: optId,
+  tags,
 });
 
 export const leadSchema = z.object({
@@ -108,6 +143,7 @@ export const leadSchema = z.object({
   ownerId: optId,
   companyId: optId,
   contactId: optId,
+  tags,
 });
 
 export const convertLeadSchema = z.object({
@@ -131,9 +167,14 @@ export const dealSchema = z.object({
   contactId: optId,
   ownerId: optId,
   expectedCloseDate: isoDate,
+  lostReason: str(120),
+  tags,
 });
 
-export const moveDealSchema = z.object({ stageId: id });
+export const moveDealSchema = z.object({
+  stageId: id,
+  lostReason: str(120),
+});
 
 export const activitySchema = z.object({
   type: z.enum(ACTIVITY_TYPES),
@@ -155,6 +196,46 @@ export const profileSchema = z.object({ fullName: z.string().trim().min(1).max(1
 export const stageUpdateSchema = z.object({
   name: z.string().trim().min(1).max(80),
   probability: z.coerce.number().int().min(0).max(100),
+});
+export const createStageSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  probability: z.coerce.number().int().min(0).max(100).default(25),
+  stageType: z.enum(["open", "won", "lost"]).default("open"),
+});
+export const reorderStagesSchema = z.object({
+  stageIds: z.array(id).min(1),
+});
+export const deleteStageSchema = z.object({
+  migrateToStageId: optId,
+});
+
+export const bulkActionSchema = z.object({
+  entity: z.enum(["contacts", "leads", "deals"]),
+  ids: z.array(id).min(1).max(100),
+  action: z.enum(["delete", "assign_owner", "update_status", "add_tag"]),
+  value: z.string().max(120).optional().nullable(),
+});
+
+export const webhookSchema = z.object({
+  name: z.string().trim().min(1, "Enter a webhook name").max(80),
+  url: z
+    .string()
+    .trim()
+    .refine(isSafeWebhookUrl, "Must be a public HTTPS URL (no localhost or private IPs)"),
+  events: z.array(z.enum(WEBHOOK_EVENTS)).min(1, "Select at least one event"),
+});
+
+export const publicLeadSchema = z.object({
+  name: z.string().trim().min(1, "Enter your name").max(120),
+  email,
+  company: str(160),
+  title: z.string().trim().min(2, "Tell us briefly what you need").max(200),
+  estimatedValue: money.optional().default(0),
+});
+
+export const trashActionSchema = z.object({
+  entity: z.enum(["companies", "contacts", "leads", "deals", "activities"]),
+  id,
 });
 
 export const dealStatusFilter = z.enum(DEAL_STATUSES);

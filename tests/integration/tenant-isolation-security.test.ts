@@ -11,7 +11,7 @@ import type { AuthContext } from "@/types";
 async function seedOrg(db: D1Database, email: string, orgName: string): Promise<AuthContext> {
   const userId = await registerUser(db, { fullName: "Owner", email, password: "Password123" });
   const { organizationId } = await createOrganization(db, userId, { name: orgName, industry: null, website: null });
-  return { userId, email, fullName: "Owner", sessionId: "s-" + userId, organizationId, organizationName: orgName, role: "owner" };
+  return { userId, email, fullName: "Owner", sessionId: "s-" + userId, organizationId, organizationName: orgName, role: "owner", defaultCurrency: "USD", repVisibility: "all" };
 }
 
 describe("multi-tenant isolation & security integration", () => {
